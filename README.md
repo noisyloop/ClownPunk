@@ -151,7 +151,12 @@ turn the music off.
     same **collision-avoidance AI** (see below), and your UFO has a **co-pilot** that runs
     it too: if you fly straight at a saucer, "CO-PILOT AVOIDING COLLISION" flashes and it
     steers you around. Press **F** low to land and step out.
-11. Cross the glowing **finish arch** in a car (or the UFO) to win.
+11. Cross the glowing **finish arch** in a car (or fly the UFO *through* it) to win.
+12. **Open sky.** The UFO can leave the map: fly sideways past the buildings (above ~30 m),
+    past the lot's back wall, or over the arch. Out there "OPEN SKY!" appears and an endless
+    swarm of raider saucers (6, growing to 14 as you shoot them) circles you. Raiders are
+    worth 100 points, Strip saucers 50, and kills within 3 s of each other chain a combo up
+    to x5. There is nothing to land on off the map, so fly back to land.
 
 ### Collision-avoidance AI
 

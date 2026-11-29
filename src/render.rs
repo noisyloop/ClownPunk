@@ -33,6 +33,9 @@ pub fn draw(game: &Game) {
 
     draw_sky(cam.pos);
     draw_ground(cam.pos.x);
+    if game.flying {
+        draw_space_dust(cam.pos);
+    }
     draw_ramps(&game.world, cam.pos.x, t);
     draw_lot_walls(&game.world);
     draw_buildings(&game.world, cam.pos, t);
@@ -150,6 +153,34 @@ fn draw_sky(cam: Vec3) {
     let moon_dir = Vec3::new(0.55, 0.42, -0.72).norm();
     p::draw_ball(cam + moon_dir * 560.0, 26.0, Color::rgb(1.0, 0.95, 0.85));
     p::draw_ball(cam + moon_dir * 559.0 + Vec3::new(8.0, 4.0, 2.0), 22.0, Color::rgb(1.0, 0.98, 0.92));
+}
+
+/// Drifting specks around the camera so speed and direction read in the open
+/// sky, where there is no ground or building to judge by. Faded in past the map edge.
+fn draw_space_dust(cam: Vec3) {
+    if !world::off_map(Vec2::new(cam.x, cam.z)) {
+        return;
+    }
+    let cell = 36.0;
+    let (cx, cy, cz) = ((cam.x / cell).floor() as i32, (cam.y / cell).floor() as i32, (cam.z / cell).floor() as i32);
+    for ix in cx - 4..=cx + 4 {
+        for iy in cy - 2..=cy + 2 {
+            for iz in cz - 4..=cz + 4 {
+                let seed = ix as f32 * 12.9898 + iy as f32 * 78.233 + iz as f32 * 37.719;
+                let p0 = Vec3::new(
+                    (ix as f32 + hash01(seed)) * cell,
+                    (iy as f32 + hash01(seed * 1.7)) * cell,
+                    (iz as f32 + hash01(seed * 2.9)) * cell,
+                );
+                let tint = match (hash01(seed * 4.1) * 3.0) as i32 {
+                    0 => Color::rgb(0.6, 0.9, 1.0),
+                    1 => Color::rgb(1.0, 0.6, 0.9),
+                    _ => WHITE,
+                };
+                p::draw_aabb(p0, Vec3::new(0.35, 0.35, 0.35), tint, Mat::Glow);
+            }
+        }
+    }
 }
 
 // ============================================================== ground ===
@@ -877,6 +908,9 @@ fn gauge(x: f32, y: f32, w: f32, h: f32, frac: f32, col: Color, label: &str, s: 
 }
 
 fn objective(g: &Game) -> String {
+    if g.flying && g.open_sky {
+        return "OPEN SKY: endless saucers. Chain kills for a combo. Fly back over the map to land".to_owned();
+    }
     if g.flying {
         return format!("FINISH ARCH {:.0} m away. Shoot the saucers! F = land & exit", (world::FINISH_X - g.ufo.pos.x).max(0.0));
     }
@@ -926,6 +960,9 @@ fn draw_hud(g: &Game) {
     if g.saucers_down > 0 || g.flying {
         p::draw_rect(12.0 * s, 106.0 * s, 330.0 * s, 32.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.7));
         shadow_text(&format!("SAUCERS DOWN  {}", g.saucers_down), 20.0 * s, 130.0 * s, 26.0 * s, neon(1));
+        p::draw_rect(12.0 * s, 142.0 * s, 330.0 * s, 32.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.7));
+        let combo = if g.combo > 1 && g.combo_timer > 0.0 { format!("  x{}", g.combo) } else { String::new() };
+        shadow_text(&format!("SCORE  {}{}", g.score, combo), 20.0 * s, 166.0 * s, 26.0 * s, YELLOW);
     }
     // Co-pilot AI status while the UFO is steering around a saucer.
     if g.flying && g.ufo.avoiding > 0.1 {

@@ -38,6 +38,8 @@ pub const REST_Y: f32 = 1.0;
 pub const EXIT_Y: f32 = 3.0;
 pub const SHOT_COOLDOWN: f32 = 0.16;
 pub const WILD_SPEED: f32 = 9.0;
+/// Raiders (open-sky saucers) fly a little faster than the ones over the Strip.
+pub const RAIDER_SPEED: f32 = 13.0;
 
 pub struct Ufo {
     pub pos: Vec2,
@@ -66,6 +68,9 @@ pub struct Ufo {
     retarget: f32,
     /// Roaming area (a wild saucer stays near this x along the road).
     home_x: f32,
+    /// A raider: spawned in the open sky, roams around `swarm` (the pilot) instead of the road.
+    pub free: bool,
+    pub swarm: Vec2,
 }
 
 /// What happened during one flown tick.
@@ -104,6 +109,8 @@ impl Ufo {
             target_y: y,
             retarget: 0.0,
             home_x: pos.x,
+            free: false,
+            swarm: pos,
         }
     }
 
@@ -113,6 +120,14 @@ impl Ufo {
         let mut u = Ufo::new(pos, rand_range(0.0, 6.28), rand_range(6.0, 16.0), color);
         u.home_x = home_x;
         u.target = u.pos;
+        u
+    }
+
+    /// An open-sky raider that hunts around `swarm`.
+    pub fn raider(pos: Vec2, y: f32, color: Color) -> Ufo {
+        let mut u = Ufo::new(pos, rand_range(0.0, 6.28), y, color);
+        u.free = true;
+        u.swarm = pos;
         u
     }
 
@@ -214,11 +229,6 @@ impl Ufo {
             self.y = MAX_ALT;
             self.vel.y = self.vel.y.min(0.0);
         }
-        // The lot has a back wall; the sky above it is not a way out of the map.
-        if self.pos.x < world::LOT_MIN_X + 1.0 {
-            self.pos.x = world::LOT_MIN_X + 1.0;
-            self.vel.x = self.vel.x.max(0.0);
-        }
 
         // Banking looks: lean into acceleration.
         let local_fwd = self.vel.x * fwd.x + self.vel.z * fwd.y;
@@ -253,27 +263,39 @@ impl Ufo {
         self.retarget -= dt;
         let to = self.target - self.pos;
         if self.retarget <= 0.0 || to.len() < 4.0 {
-            let x = (self.home_x + rand_range(-45.0, 45.0)).max(world::LOT_MIN_X + 3.0);
-            self.target = random_spot(x);
-            self.target_y = rand_range(5.0, 17.0);
-            self.retarget = rand_range(6.0, 12.0);
+            if self.free {
+                self.target = self.swarm + Vec2::new(rand_range(-90.0, 90.0), rand_range(-90.0, 90.0));
+                self.target_y = rand_range(6.0, MAX_ALT - 8.0);
+                self.retarget = rand_range(4.0, 8.0);
+            } else {
+                let x = (self.home_x + rand_range(-45.0, 45.0)).max(world::LOT_MIN_X + 3.0);
+                self.target = random_spot(x);
+                self.target_y = rand_range(5.0, 17.0);
+                self.retarget = rand_range(6.0, 12.0);
+            }
         }
         let to = Vec3::new(self.target.x - self.pos.x, self.target_y - self.y, self.target.y - self.pos.y);
         let dist = to.len().max(1e-3);
-        let want = to * (WILD_SPEED.min(dist) / dist);
+        let top = if self.free { RAIDER_SPEED } else { WILD_SPEED };
+        let want = to * (top.min(dist) / dist);
         let k = (1.2 * dt).min(1.0);
         self.vel = self.vel + (want - self.vel) * k;
         let (steer, danger) = avoidance(self.centre(), self.vel, others);
         self.avoiding = approach(self.avoiding, danger, 6.0 * dt);
         self.vel = self.vel + steer * dt;
         let sp = self.vel.len();
-        if sp > WILD_SPEED * 1.6 {
-            self.vel = self.vel * (WILD_SPEED * 1.6 / sp);
+        if sp > top * 1.6 {
+            self.vel = self.vel * (top * 1.6 / sp);
         }
         self.pos += Vec2::new(self.vel.x, self.vel.z) * dt;
-        self.y = (self.y + self.vel.y * dt).clamp(4.0, 24.0);
-        separate(self, others);
-        self.pos.x = self.pos.x.max(world::LOT_MIN_X + 3.0);
+        if self.free {
+            self.y = (self.y + self.vel.y * dt).clamp(4.0, MAX_ALT - 2.0);
+            separate(self, others);
+        } else {
+            self.y = (self.y + self.vel.y * dt).clamp(4.0, 24.0);
+            separate(self, others);
+            self.pos.x = self.pos.x.max(world::LOT_MIN_X + 3.0);
+        }
         self.yaw += (self.vel.x.hypot(self.vel.z) * 0.08 + 0.3) * dt;
         self.bank = approach(self.bank, (self.vel.z * 0.03).clamp(-0.4, 0.4), dt);
         self.tilt = approach(self.tilt, (self.vel.x * 0.03).clamp(-0.4, 0.4), dt);
