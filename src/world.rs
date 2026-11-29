@@ -28,6 +28,17 @@ pub const ROAD_HALF: f32 = 13.0;
 /// Inner face of the invisible wall that keeps you on the sidewalk.
 pub const SIDE_WALL_Z: f32 = 19.0;
 
+/// How far past the lot, the finish or the buildings you must fly to leave the map.
+pub const OPEN_SKY_MARGIN: f32 = 70.0;
+
+/// True when `p` is out beyond the edge of the level (the "open sky"), where
+/// nothing is built and endless raider saucers come out to fight.
+pub fn off_map(p: Vec2) -> bool {
+    p.x < LOT_MIN_X - OPEN_SKY_MARGIN
+        || p.x > FINISH_X + OPEN_SKY_MARGIN
+        || (p.y - road_z(p.x)).abs() > OPEN_SKY_MARGIN
+}
+
 /// Curvy stretches of the Strip: (start x, end x, amplitude, shape).
 /// shape 0 = one big swerve, shape 1 = an S-bend. Outside these the road is
 /// straight along z = 0 (the lot exit, the ramp runs and the finish).

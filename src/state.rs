@@ -86,6 +86,14 @@ const PLAYER_START: Vec2 = Vec2::new(-39.0, 0.0);
 const UFO_SPOT: Vec2 = Vec2::new(-28.0, -16.0);
 /// Wild saucers farther than this from you aren't simulated.
 const SAUCER_ACTIVE: f32 = 160.0;
+/// Seconds you have to land the next hit to keep a combo going.
+const COMBO_WINDOW: f32 = 3.0;
+const SAUCER_POINTS: u32 = 50;
+const RAIDER_POINTS: u32 = 100;
+/// Raiders spawn this far from you (in a ring) and are dropped beyond `RAIDER_LEAVE`.
+const RAIDER_SPAWN_MIN: f32 = 90.0;
+const RAIDER_SPAWN_MAX: f32 = 140.0;
+const RAIDER_LEAVE: f32 = 230.0;
 pub const FOV_FOOT: f32 = 72.0;
 /// How far away Strip zombies notice you (a car covers this quickly).
 const STRIP_AGGRO: f32 = 32.0;
@@ -112,6 +120,17 @@ pub struct Game {
     /// Wild saucers roaming the lot and the Strip. They avoid each other and you.
     pub saucers: Vec<Ufo>,
     pub saucers_down: u32,
+    /// Points from shooting saucers (raiders in the open sky are worth double).
+    pub score: u32,
+    /// Chain kills within `COMBO_WINDOW` seconds raise the multiplier (max 5).
+    pub combo: u32,
+    pub combo_timer: f32,
+    /// Flying beyond the edge of the map: endless raider saucers appear.
+    pub open_sky: bool,
+    pub sky_kills: u32,
+    sky_spawn_cd: f32,
+    /// Seconds since the UFO was last in the open sky (raiders vanish after a while).
+    sky_away: f32,
     pub booms: Vec<Boom>,
     pub drive: Option<usize>,
     /// Zombies killed this run (shots and roadkill).
@@ -154,6 +173,13 @@ impl Game {
             flying: false,
             saucers: Vec::new(),
             saucers_down: 0,
+            score: 0,
+            combo: 0,
+            combo_timer: 0.0,
+            open_sky: false,
+            sky_kills: 0,
+            sky_spawn_cd: 0.0,
+            sky_away: 99.0,
             booms: Vec::new(),
             drive: None,
             kills: 0,
@@ -395,6 +421,7 @@ impl Game {
         if !self.flying {
             self.ufo.update_parked(dt, &self.world);
         }
+        self.update_open_sky(dt);
         self.update_saucers(dt);
 
         // Cars nobody is driving coast to a stop and animate their trunks.
@@ -500,6 +527,13 @@ impl Game {
         let c = self.saucers[i].centre();
         self.saucers[i].alive = false;
         self.saucers_down += 1;
+        let free = self.saucers[i].free;
+        self.combo = if self.combo_timer > 0.0 { (self.combo + 1).min(5) } else { 1 };
+        self.combo_timer = COMBO_WINDOW;
+        self.score += (if free { RAIDER_POINTS } else { SAUCER_POINTS }) * self.combo;
+        if free {
+            self.sky_kills += 1;
+        }
         self.laser_charge = (self.laser_charge + 0.12).min(1.0);
         self.booms.push(Boom { pos: c, ttl: BOOM_TTL });
         self.popups.push(Popup { pos: c + Vec3::new(0.0, 2.5, 0.0), text: "BOOM!", ttl: 0.9 });
@@ -586,14 +620,16 @@ impl Game {
 
         if input.exit_car {
             let gh = self.world.ground_height(self.ufo.pos);
-            if self.ufo.y - gh <= ufo::EXIT_Y {
+            if world::off_map(self.ufo.pos) {
+                self.say("Nothing to land on out here. Fly back over the map.", 2.0);
+            } else if self.ufo.y - gh <= ufo::EXIT_Y {
                 self.exit_ufo();
                 return;
             }
             self.say("Too high to get out. Hold C to land first.", 2.0);
         }
-        // WIN: cross the finish arch in anything.
-        if self.ufo.pos.x >= world::FINISH_X {
+        // WIN: fly through the finish arch. Going over it or round it carries on into the open sky.
+        if self.ufo.pos.x >= world::FINISH_X && self.ufo.pos.x < world::FINISH_X + 30.0 && self.ufo.pos.y.abs() <= 16.0 && self.ufo.y <= 20.0 {
             self.final_time = self.run_time;
             self.mode = Mode::Won;
         }
@@ -608,6 +644,52 @@ impl Game {
         let obstacles = self.obstacles(None);
         crate::collision::resolve_circle(&mut self.player.pos, player::RADIUS, &obstacles);
         self.say("Landed. E next to the UFO to fly again.", 3.0);
+    }
+
+    /// Beyond the map edge there is an endless supply of raider saucers: keep a
+    /// swarm around the pilot (growing with kills) and drop it when they leave.
+    fn update_open_sky(&mut self, dt: f32) {
+        self.combo_timer = (self.combo_timer - dt).max(0.0);
+        let was = self.open_sky;
+        self.open_sky = self.flying && world::off_map(self.ufo.pos);
+        if self.open_sky {
+            self.sky_away = 0.0;
+            if !was {
+                self.say("OPEN SKY! Endless saucers out here. Shoot them for points, chain kills for a combo.", 6.0);
+            }
+        } else {
+            self.sky_away += dt;
+        }
+        // Raiders circle the pilot; they never hang about over the city.
+        let anchor = self.ufo.pos;
+        for s in self.saucers.iter_mut().filter(|s| s.free) {
+            s.swarm = anchor;
+        }
+        if !self.open_sky {
+            if self.sky_away > 4.0 {
+                self.saucers.retain(|s| !s.free);
+            }
+            return;
+        }
+        let want = (6 + (self.sky_kills / 4) as usize).min(14);
+        self.saucers.retain(|s| !s.free || s.pos.dist(anchor) < RAIDER_LEAVE);
+        self.sky_spawn_cd -= dt;
+        if self.sky_spawn_cd > 0.0 || self.saucers.iter().filter(|s| s.free).count() >= want {
+            return;
+        }
+        self.sky_spawn_cd = 0.4;
+        let palette = [Color::rgb(0.3, 1.0, 0.45), Color::rgb(0.2, 0.9, 1.0), Color::rgb(1.0, 0.85, 0.2), Color::rgb(1.0, 0.4, 0.3), Color::rgb(0.75, 0.5, 1.0)];
+        for _ in 0..12 {
+            let a = rand_range(0.0, std::f32::consts::TAU);
+            let r = rand_range(RAIDER_SPAWN_MIN, RAIDER_SPAWN_MAX);
+            let pos = anchor + Vec2::new(a.cos() * r, a.sin() * r);
+            let y = (self.ufo.y + rand_range(-25.0, 25.0)).clamp(8.0, ufo::MAX_ALT - 6.0);
+            let u = Ufo::raider(pos, y, palette[self.sky_kills as usize % palette.len()]);
+            if world::off_map(pos) && self.saucers.iter().all(|o| (o.centre() - u.centre()).len() > 16.0) {
+                self.saucers.push(u);
+                return;
+            }
+        }
     }
 
     /// Wild saucers wander and dodge each other and your UFO.
@@ -1605,5 +1687,76 @@ mod tests {
             }
         }
         assert!(min > ufo::RADIUS * 2.0 - 0.45, "saucers overlapped, min {min}");
+    }
+
+    // ------------------------------------------------------- open sky ---
+
+    #[test]
+    fn flying_off_the_map_spawns_endless_raiders_and_scores_kills() {
+        let mut g = arena();
+        g.ufo.pos = Vec2::new(0.0, world::OPEN_SKY_MARGIN + 150.0);
+        fly(&mut g);
+        g.ufo.y = 30.0;
+        assert!(world::off_map(g.ufo.pos));
+        for _ in 0..(8 * 60) {
+            tick(&mut g, &Input::default());
+        }
+        assert!(g.open_sky);
+        let n = g.saucers.iter().filter(|s| s.free).count();
+        assert!(n >= 5, "raiders: {n}");
+        assert!(g.saucers.iter().all(|s| world::off_map(s.pos) || !s.free || s.pos.dist(g.ufo.pos) < 230.0));
+
+        // Two quick kills chain into a x2 combo: 100 + 200 points.
+        let c = g.saucers.iter().position(|s| s.free).unwrap();
+        g.destroy_saucer(c);
+        assert_eq!((g.score, g.combo), (100, 1));
+        g.saucers.retain(|s| s.alive);
+        let c = g.saucers.iter().position(|s| s.free).unwrap();
+        g.destroy_saucer(c);
+        assert_eq!((g.score, g.combo), (300, 2));
+        assert_eq!(g.sky_kills, 2);
+    }
+
+    #[test]
+    fn you_cannot_land_in_the_void_and_raiders_leave_with_you() {
+        let mut g = arena();
+        g.ufo.pos = Vec2::new(0.0, world::OPEN_SKY_MARGIN + 100.0);
+        fly(&mut g);
+        g.ufo.y = 2.0;
+        for _ in 0..(3 * 60) {
+            tick(&mut g, &Input::default());
+        }
+        let exit = Input { exit_car: true, ..Default::default() };
+        tick(&mut g, &exit);
+        assert!(g.flying, "no landing off the map");
+        // Back over the city the raiders go away.
+        g.ufo.pos = Vec2::new(0.0, 0.0);
+        g.ufo.y = 30.0;
+        for _ in 0..(6 * 60) {
+            tick(&mut g, &Input::default());
+        }
+        assert!(!g.open_sky);
+        assert!(g.saucers.iter().all(|s| !s.free));
+    }
+
+    #[test]
+    fn flying_over_the_finish_arch_carries_on_but_through_it_wins() {
+        let mut g = arena();
+        g.ufo.pos = Vec2::new(world::FINISH_X - 2.0, 0.0);
+        fly(&mut g);
+        g.ufo.y = 40.0;
+        g.ufo.vel = Vec3::new(20.0, 0.0, 0.0);
+        for _ in 0..30 {
+            tick(&mut g, &Input { forward: true, ..Default::default() });
+        }
+        assert_eq!(g.mode, Mode::Playing, "over the arch is not a win");
+        let mut g = arena();
+        g.ufo.pos = Vec2::new(world::FINISH_X - 2.0, 0.0);
+        fly(&mut g);
+        g.ufo.y = 8.0;
+        for _ in 0..120 {
+            tick(&mut g, &Input { forward: true, ..Default::default() });
+        }
+        assert_eq!(g.mode, Mode::Won);
     }
 }
