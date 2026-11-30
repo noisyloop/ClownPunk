@@ -255,10 +255,35 @@ impl Smoke {
                     game.hit_kill = true;
                 }
                 38 => self.shot("sky"),
+                // Buildings: a door on the Strip, then inside each kind.
+                40 => {
+                    game.flying = false;
+                    game.saucers.clear();
+                    game.bolts.clear();
+                    game.pickups.clear();
+                    game.drive = None;
+                    let d = &game.world.doors[0];
+                    game.player.pos = d.pos + d.front * 9.0;
+                    game.player.yaw = (-d.front.y).atan2(-d.front.x);
+                    game.player.pitch = 0.12;
+                    game.player.vel = Vec2::ZERO;
+                    game.player.health = 3;
+                    game.allies.iter_mut().for_each(|a| a.recruited = false); // keep the view clear
+                    game.say("", 0.1);
+                }
+                44 => self.shot("door"),
+                46 => game.enter_building(0),
+                80 => self.shot("in_casino"),
+                82 => game.leave_building(),
+                83 => game.enter_building(1),
+                117 => self.shot("in_club"),
+                119 => game.leave_building(),
+                120 => game.enter_building(2),
+                154 => self.shot("in_arcade"),
                 _ => {}
             }
         }
-        self.frame > 900 || (self.laser_at > 0 && self.frame > self.laser_at + 45 && self.pending.is_none())
+        self.frame > 1200 || (self.laser_at > 0 && self.frame > self.laser_at + 158 && self.pending.is_none())
     }
 
     /// Called after drawing, before the buffer swap.

@@ -8,6 +8,7 @@ mod allies;
 mod car;
 mod collision;
 mod icon;
+mod interior;
 mod math;
 mod music;
 mod platform;

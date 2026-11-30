@@ -21,6 +21,7 @@ use crate::math::{angle_diff, approach, Color, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range, Input};
 use crate::player::{self, Player};
 use crate::save::{self, Save};
+use crate::interior::{self, Interior};
 use crate::sfx::Sfx;
 use crate::ufo::{self, Kind, Neighbour, Ufo};
 use crate::world::{self, World};
@@ -62,6 +63,18 @@ pub struct Boom {
     pub size: f32,
 }
 pub const BOOM_TTL: f32 = 0.7;
+
+/// Where the player is: out on the Strip, or inside the building behind door `n`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Strip,
+    Inside(usize),
+}
+
+/// Reward for clearing a building.
+const VAULT_POINTS: u32 = 500;
+/// How close you must stand to a door to use it.
+const DOOR_RANGE: f32 = 6.5;
 
 /// What the UFO is shooting. Switch with 1 / 2 / 3 or the mouse wheel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,6 +205,15 @@ pub struct Game {
     /// Wild saucers roaming the lot and the Strip. They avoid each other and you.
     pub saucers: Vec<Ufo>,
     pub saucers_down: u32,
+    pub zone: Zone,
+    /// The building you are in (None on the Strip).
+    pub interior: Option<Interior>,
+    /// Which doors' buildings are cleared (parallel to `world.doors`).
+    pub cleared: Vec<bool>,
+    /// Statics count before the interior's boxes were added.
+    base_statics: usize,
+    /// Fade-from-black after going through a door (1 -> 0).
+    pub zone_fade: f32,
     pub weapon: Weapon,
     /// Homing missiles left (regenerates slowly).
     pub missiles: f32,
@@ -255,6 +277,7 @@ impl Game {
     /// Fresh random run (new lot layout, new car colours, new zombies).
     pub fn new() -> Game {
         let world = World::generate();
+        let door_count = world.doors.len();
         let mut g = Game {
             mode: Mode::Title,
             world,
@@ -266,6 +289,11 @@ impl Game {
             flying: false,
             saucers: Vec::new(),
             saucers_down: 0,
+            zone: Zone::Strip,
+            interior: None,
+            cleared: vec![false; door_count],
+            base_statics: 0,
+            zone_fade: 0.0,
             weapon: Weapon::Cannons,
             missiles: 4.0,
             bolts: Vec::new(),
@@ -502,6 +530,7 @@ impl Game {
         }
         self.hit_marker = (self.hit_marker - dt).max(0.0);
         self.shield_flash = (self.shield_flash - dt).max(0.0);
+        self.zone_fade = (self.zone_fade - dt * 2.5).max(0.0);
         if self.hitstop > 0.0 {
             self.hitstop -= dt; // a brief freeze on big hits
             return;
@@ -562,6 +591,7 @@ impl Game {
         self.update_laser(input);
         self.update_allies(dt);
         self.update_zombies(dt);
+        self.check_building_cleared();
 
         if self.player.health <= 0 {
             self.mode = Mode::GameOver;
@@ -694,7 +724,40 @@ impl Game {
                 best = Some((ci, d));
             }
         }
+        // Doors: out on the Strip, a building's door; inside, the exit.
         let ufo_d = self.ufo.pos.dist(pp);
+        let car_close = best.is_some() || ufo_d < ENTER_RANGE + 0.8;
+        match self.zone {
+            Zone::Inside(_) => {
+                let at = self.interior.as_ref().map(|i| i.exit_spot());
+                if at.map_or(false, |p| p.dist(pp) < 5.0) {
+                    self.prompt = Some("E: Leave the building".to_owned());
+                    if input.interact {
+                        self.leave_building();
+                    }
+                    return;
+                }
+            }
+            Zone::Strip if !car_close => {
+                let near = self
+                    .world
+                    .doors
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| (i, d.pos.dist(pp)))
+                    .filter(|(_, d)| *d < DOOR_RANGE)
+                    .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+                if let Some((di, _)) = near {
+                    let tag = if self.cleared[di] { "  (cleared)" } else { "" };
+                    self.prompt = Some(format!("E: Enter {}{}", self.world.doors[di].name, tag));
+                    if input.interact {
+                        self.enter_building(di);
+                    }
+                    return;
+                }
+            }
+            Zone::Strip => {}
+        }
         if ufo_d < ENTER_RANGE + 0.8 && best.map_or(true, |(_, bd)| ufo_d < bd) {
             self.prompt = Some("E: Board the UFO and fly".to_owned());
             if input.interact {
@@ -706,6 +769,100 @@ impl Game {
                 self.enter_car(ci);
             }
         }
+    }
+
+    // ------------------------------------------------------- buildings ---
+
+    /// Zombies still standing inside the current building.
+    pub fn zombies_inside(&self) -> usize {
+        self.zombies.iter().filter(|z| z.pos.x > interior::INSIDE_X && z.state == ZState::Walking).count()
+    }
+
+    /// Go through door `di`: build its interior, move you in, spawn its zombies.
+    pub fn enter_building(&mut self, di: usize) {
+        if self.zone != Zone::Strip {
+            return;
+        }
+        let theme = self.world.doors[di].theme;
+        let built = interior::build(theme);
+        self.base_statics = self.world.statics.len();
+        self.world.statics.extend(built.solids.iter().copied());
+        let it = built.interior;
+        self.zone = Zone::Inside(di);
+        self.zombies.retain(|z| z.pos.x < interior::INSIDE_X);
+        self.bolts.clear();
+        self.pickups.clear();
+        self.tracers.clear();
+        self.player.pos = it.entry_spot();
+        self.player.yaw = 0.0;
+        self.player.pitch = 0.0;
+        self.player.vel = Vec2::ZERO;
+        self.player.ground_y = 0.0;
+        self.bring_crew(it.entry_spot());
+        if !self.cleared[di] {
+            let x_min = -it.half.x + 14.0;
+            for _ in 0..theme.zombies() {
+                let mut pos = it.centre + Vec2::new(rand_range(x_min, it.half.x - 4.0), rand_range(-it.half.y + 3.0, it.half.y - 3.0));
+                crate::collision::resolve_circle(&mut pos, 0.8, &self.world.statics[self.base_statics..]);
+                self.zombies.push(Zombie::new(pos, 60.0));
+            }
+            self.say(&format!("{}. Clear every zombie to crack the vault!", self.world.doors[di].name), 5.0);
+        } else {
+            self.say(&format!("{} (already cleared). E at the exit to leave.", self.world.doors[di].name), 4.0);
+        }
+        self.interior = Some(it);
+        self.zone_fade = 1.0;
+        self.play(Sfx::Board, 0.6);
+    }
+
+    /// Back out onto the sidewalk, facing the road.
+    pub fn leave_building(&mut self) {
+        let Zone::Inside(di) = self.zone else { return };
+        self.world.statics.truncate(self.base_statics);
+        self.interior = None;
+        self.zone = Zone::Strip;
+        self.zombies.retain(|z| z.pos.x < interior::INSIDE_X);
+        self.bolts.clear();
+        self.tracers.clear();
+        let d = &self.world.doors[di];
+        let mut pos = d.pos + d.front * 2.4;
+        let yaw = d.front.y.atan2(d.front.x);
+        let obstacles = self.obstacles(None);
+        crate::collision::resolve_circle(&mut pos, player::RADIUS, &obstacles);
+        self.player.pos = pos;
+        self.player.yaw = yaw;
+        self.player.pitch = 0.0;
+        self.player.vel = Vec2::ZERO;
+        self.bring_crew(pos);
+        self.zone_fade = 1.0;
+        self.play(Sfx::Board, 0.6);
+    }
+
+    /// Teleport your recruited crew next to you (the walk across the map would be silly).
+    fn bring_crew(&mut self, at: Vec2) {
+        let mut k = 0.0f32;
+        for a in self.allies.iter_mut().filter(|a| a.recruited) {
+            a.pos = at + Vec2::from_yaw(k * 1.1) * 1.6;
+            a.vel = Vec2::ZERO;
+            k += 1.0;
+        }
+    }
+
+    /// Last zombie down inside a building: the vault opens, once.
+    fn check_building_cleared(&mut self) {
+        let Zone::Inside(di) = self.zone else { return };
+        if self.cleared[di] || self.zombies_inside() > 0 {
+            return;
+        }
+        self.cleared[di] = true;
+        self.score += VAULT_POINTS;
+        self.player.health = (self.player.health + 1).min(player::MAX_HEALTH);
+        self.laser_charge = 1.0;
+        self.missiles = (self.missiles + 3.0).min(MAX_MISSILES);
+        self.ufo_shield = 1.0;
+        self.play(Sfx::Pickup, 0.9);
+        self.play(Sfx::Combo, 0.6);
+        self.say(&format!("VAULT CRACKED! +{VAULT_POINTS} points, a heart, full lasers and missiles."), 5.0);
     }
 
     // ------------------------------------------------------------ flying ---
@@ -2375,5 +2532,103 @@ mod tests {
         g.score = 10;
         g.finish_run();
         assert_eq!(g.save.runs, 1, "only counted once");
+    }
+
+    // --------------------------------------------------------- buildings ---
+
+    #[test]
+    fn the_strip_has_doors_on_the_sidewalk_in_all_three_themes() {
+        let g = Game::new();
+        let doors = &g.world.doors;
+        assert!(doors.len() >= 6, "doors: {}", doors.len());
+        for d in doors {
+            // True distance to the road's centre line (on a bend the same-x point is further).
+            let lateral = (-40..=40).map(|k| (d.pos - world::road_point(d.pos.x + k as f32, 0.0)).len()).fold(f32::MAX, f32::min);
+            assert!(lateral > 16.0 && lateral < 19.0, "door should sit on the sidewalk, lateral {lateral}");
+            assert!(d.building < g.world.buildings.len());
+            assert!(d.pos.x > world::STRIP_START && d.pos.x < world::FINISH_X);
+        }
+        for t in interior::Theme::ALL {
+            assert!(doors.iter().any(|d| d.theme == t), "no {t:?} door");
+        }
+        for w in doors.windows(2) {
+            assert!(w[0].pos.dist(w[1].pos) > 30.0, "doors too close together");
+        }
+        assert_eq!(g.cleared.len(), doors.len());
+    }
+
+    fn at_door(g: &mut Game, di: usize) {
+        let d = &g.world.doors[di];
+        g.player.pos = d.pos + d.front * 2.0;
+    }
+
+    #[test]
+    fn e_at_a_door_goes_inside_and_e_at_the_exit_comes_back() {
+        let mut g = arena();
+        let statics = g.world.statics.len();
+        at_door(&mut g, 0);
+        tick(&mut g, &Input::default());
+        assert!(g.prompt.as_deref().map_or(false, |p| p.contains("Enter")), "prompt: {:?}", g.prompt);
+        press_interact(&mut g);
+        assert_eq!(g.zone, Zone::Inside(0));
+        let it = g.interior.as_ref().unwrap();
+        assert!(g.player.pos.dist(it.entry_spot()) < 1.0);
+        assert!(g.world.statics.len() > statics, "interior boxes added");
+        assert_eq!(g.zombies_inside(), it.theme.zombies());
+        // Zombies never start inside a solid.
+        for z in g.zombies.iter().filter(|z| z.pos.x > interior::INSIDE_X) {
+            assert!(g.world.statics.iter().all(|o| o.push_out(z.pos, 0.3).is_none()), "zombie inside furniture");
+        }
+        // Walk to the exit and leave.
+        g.player.pos = g.interior.as_ref().unwrap().exit_spot() + Vec2::new(1.0, 0.0);
+        g.zombies.clear();
+        tick(&mut g, &Input::default());
+        assert!(g.prompt.as_deref().map_or(false, |p| p.contains("Leave")));
+        press_interact(&mut g);
+        assert_eq!(g.zone, Zone::Strip);
+        assert!(g.interior.is_none());
+        assert_eq!(g.world.statics.len(), statics, "interior boxes removed");
+        let d = &g.world.doors[0];
+        assert!(g.player.pos.dist(d.pos) < 4.0, "back at the door");
+    }
+
+    #[test]
+    fn clearing_a_building_pays_out_once() {
+        let mut g = arena();
+        g.player.health = 2;
+        g.enter_building(1);
+        assert!(g.zombies_inside() > 0);
+        for z in g.zombies.iter_mut() {
+            z.kill(Vec2::ZERO);
+        }
+        tick(&mut g, &Input::default());
+        assert!(g.cleared[1]);
+        assert_eq!((g.score, g.player.health, g.laser_charge), (VAULT_POINTS, 3, 1.0));
+        for _ in 0..10 {
+            tick(&mut g, &Input::default());
+        }
+        assert_eq!(g.score, VAULT_POINTS, "only paid once");
+        // Going back in finds it empty.
+        g.leave_building();
+        g.enter_building(1);
+        assert_eq!(g.zombies_inside(), 0);
+    }
+
+    #[test]
+    fn walls_keep_you_inside_and_the_crew_follows_you_in() {
+        let mut g = arena();
+        let mut a = crate::allies::Ally::new(Vec2::new(-30.0, 0.0), true);
+        a.recruited = true;
+        g.allies.push(a);
+        g.enter_building(2);
+        let it_centre = g.interior.as_ref().unwrap().centre;
+        assert!(g.allies[0].pos.dist(g.player.pos) < 3.0, "crew teleported with you");
+        // Skate hard into the west wall for a few seconds.
+        g.player.yaw = std::f32::consts::PI;
+        for _ in 0..(4 * 60) {
+            tick(&mut g, &Input { forward: true, ..Default::default() });
+        }
+        let half = g.interior.as_ref().unwrap().half;
+        assert!(g.player.pos.x > it_centre.x - half.x - 0.5, "stayed inside, x {}", g.player.pos.x);
     }
 }

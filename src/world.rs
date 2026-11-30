@@ -16,6 +16,7 @@
 //! `World` holds the things that never move: collision boxes, buildings and
 //! props (lamps, palms, barriers...). Dynamic things live in other modules.
 use crate::collision::Obb;
+use crate::interior::Theme;
 use crate::math::{Color, Vec2};
 use crate::platform::{rand_chance, rand_range};
 
@@ -117,6 +118,19 @@ pub fn neon(i: usize) -> Color {
     NEON[i % NEON.len()]
 }
 
+/// A way into a building: a glowing arch in the wall beside the sidewalk.
+/// (A real-city map would list its doors the same way.)
+pub struct Door {
+    /// On the sidewalk, against the wall.
+    pub pos: Vec2,
+    /// Unit vector pointing out toward the road.
+    pub front: Vec2,
+    #[allow(dead_code)] // kept for linking doors to buildings (e.g. a real-city map)
+    pub building: usize,
+    pub theme: Theme,
+    pub name: &'static str,
+}
+
 /// A casino/hotel block. All look-variation is rolled once at generation time
 /// so rendering stays deterministic frame to frame.
 pub struct Building {
@@ -154,6 +168,7 @@ pub struct World {
     pub buildings: Vec<Building>,
     pub props: Vec<Prop>,
     pub ramps: Vec<Ramp>,
+    pub doors: Vec<Door>,
 }
 
 impl World {
@@ -163,7 +178,7 @@ impl World {
     }
 
     pub fn generate() -> World {
-        let mut w = World { statics: Vec::new(), lot_walls: Vec::new(), buildings: Vec::new(), props: Vec::new(), ramps: Vec::new() };
+        let mut w = World { statics: Vec::new(), lot_walls: Vec::new(), buildings: Vec::new(), props: Vec::new(), ramps: Vec::new(), doors: Vec::new() };
         w.build_walls();
         w.build_ramps();
         w.build_buildings();
@@ -210,6 +225,8 @@ impl World {
         // turned to follow the bends in the road.
         for side in [-1.0f32, 1.0] {
             let mut x = STRIP_START + 4.0;
+            // Every so often a building gets a door.
+            let mut next_door = STRIP_START + if side > 0.0 { 90.0 } else { 190.0 } + rand_range(0.0, 40.0);
             while x < FINISH_X + 40.0 {
                 let width = rand_range(15.0, 27.0);
                 let depth = rand_range(18.0, 30.0);
@@ -220,7 +237,21 @@ impl World {
                 // A little extra clearance so a building on the inside of a bend
                 // never pokes onto the sidewalk.
                 let pos = road_point(xc, 0.0) + n * (side * (SIDE_WALL_Z + 2.5 + depth * 0.5));
-                self.add_building(pos, n * (-side), width, depth, height);
+                let front = n * (-side);
+                if xc >= next_door && xc < FINISH_X - 60.0 && width >= 17.0 {
+                    let theme = Theme::ALL[self.doors.len() % Theme::ALL.len()];
+                    let names = theme.names();
+                    self.doors.push(Door {
+                        // The wall's inner face is at SIDE_WALL_Z; stand just in front of it.
+                        pos: pos + front * (depth * 0.5 + 2.7),
+                        front,
+                        building: self.buildings.len(),
+                        theme,
+                        name: names[(rand_range(0.0, names.len() as f32) as usize).min(names.len() - 1)],
+                    });
+                    next_door = xc + rand_range(210.0, 290.0);
+                }
+                self.add_building(pos, front, width, depth, height);
                 x += width * yaw.cos().max(0.6) + rand_range(0.0, 1.5);
             }
         }

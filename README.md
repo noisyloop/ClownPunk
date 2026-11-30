@@ -177,6 +177,14 @@ turn the music off.
     The best score, best combo and run count are saved to `~/.local/share/clownpunk/save.txt`
     (`%APPDATA%` on Windows, or `$CLOWNPUNK_SAVE`). The Game Over and Win screens show a summary.
     **M** mutes the music and the sound effects (all synthesised in code).
+17. **Buildings.** About a dozen buildings along the Strip have a glowing **door** in the
+    sidewalk wall (a beacon, a sign and a floor mat; look for the tall coloured light beams).
+    On foot, stand at one and press **E** to go in. There are three kinds: a **casino**
+    (rows of slot machines), a **nightclub** (pulsing dance floor, bar, DJ booth) and an
+    **arcade** (cabinets). Each is full of zombies; clear them all to crack the **vault**:
+    +500 points, a heart, full clown lasers, missiles and shield. A building pays out once
+    (its door turns green). Press **E** at the green **EXIT** door to go back out. Your crew
+    comes with you.
 
 ### Collision-avoidance AI
 
@@ -203,6 +211,7 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/render.rs` | Draws the scene, first-person hands/board/dashboard, HUD and menus, using only `platform`. |
 | `src/platform.rs` | **The only file that calls macroquad.** Window, input, camera, drawing, random. |
 | `src/math.rs` | Tiny `Vec2` / `Vec3` / `Mat3` / `Color` so gameplay does not depend on any engine's types. |
+| `src/interior.rs` | **Building interiors** (casino / club / arcade): floor plan, furniture, collision boxes. |
 | `src/sfx.rs` | The **sound effects** (shots, booms, shield, pickups...), synthesised at startup. |
 | `src/save.rs` | The tiny plain-text **save file** (best score and stats). |
 | `src/music.rs` | The **punk soundtrack**, synthesised in code (distorted power chords, bass, drums) and played on a loop. |

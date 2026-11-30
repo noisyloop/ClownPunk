@@ -11,7 +11,8 @@ use crate::math::{Color, Mat3, Vec2, Vec3};
 use crate::platform::{self as p, Mat};
 use crate::player::Player;
 use crate::ufo::{self, Kind, Ufo};
-use crate::state::{CamView, Game, Mode, PickupKind, Weapon, LASER_RANGE, LASER_TTL, MAX_MISSILES};
+use crate::interior::{FurnKind, Interior, Theme};
+use crate::state::{CamView, Game, Mode, PickupKind, Weapon, Zone, LASER_RANGE, LASER_TTL, MAX_MISSILES};
 use crate::world::{self, neon, Building, Prop, PropKind, World};
 use crate::zombies::{ZState, Zombie};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -40,6 +41,10 @@ pub fn draw(game: &Game) {
     draw_lot_walls(&game.world);
     draw_buildings(&game.world, cam.pos, t);
     draw_props(&game.world, cam.pos, t);
+    draw_doors(game, cam.pos, t);
+    if let Some(it) = &game.interior {
+        draw_interior(it, t);
+    }
     draw_finish_arch(cam.pos.x, t);
     for (i, c) in game.cars.iter().enumerate() {
         if (c.pos.x - cam.pos.x).abs() < 340.0 {
@@ -51,7 +56,7 @@ pub fn draw(game: &Game) {
             draw_ufo(u, t, false);
         }
     }
-    if !game.flying {
+    if !game.flying && (game.ufo.pos - Vec2::new(cam.pos.x, cam.pos.z)).len() < 400.0 {
         draw_ufo(&game.ufo, t, true);
     }
     for b in &game.bolts {
@@ -210,6 +215,181 @@ fn draw_space_dust(cam: Vec3) {
                 };
                 p::draw_aabb(p0, Vec3::new(0.35, 0.35, 0.35), tint, Mat::Glow);
             }
+        }
+    }
+}
+
+// ============================================================ interiors ===
+
+/// Glowing doorway frame in a wall. `m` has local z pointing away from the wall into the open;
+/// `at` is the base centre of the doorway.
+fn draw_arch(at: Vec3, m: &Mat3, col: Color, t: f32, wide: f32, tall: f32) {
+    let put = |a: f32, y: f32, o: f32, size: Vec3, c: Color, mat: Mat| p::draw_box(at + m.mul_vec(Vec3::new(a, y, o)), size, m, c, mat);
+    let glow = col.scale(0.7 + 0.3 * pulse(t, 3.0, at.x));
+    for s in [-1.0f32, 1.0] {
+        put(s * wide * 0.5, tall * 0.5, 0.0, Vec3::new(0.7, tall, 0.9), Color::rgb(0.9, 0.9, 0.95), Mat::Lit);
+        put(s * (wide * 0.5 - 0.3), tall * 0.5, 0.5, Vec3::new(0.25, tall, 0.2), glow, Mat::Glow);
+    }
+    put(0.0, tall + 0.4, 0.0, Vec3::new(wide + 0.7, 0.8, 0.9), Color::rgb(0.9, 0.9, 0.95), Mat::Lit);
+    put(0.0, tall + 0.4, 0.5, Vec3::new(wide, 0.25, 0.2), glow, Mat::Glow);
+    put(0.0, tall * 0.5, -0.15, Vec3::new(wide - 0.7, tall, 0.2), Color::rgb(0.02, 0.01, 0.05), Mat::Lit);
+    put(0.0, tall + 1.7, 0.2, Vec3::new(wide, 1.2, 0.3), glow, Mat::Glow);
+}
+
+/// Doors along the Strip: an arch in the wall, a floor mat and a beacon you can see from afar.
+fn draw_doors(g: &Game, cam: Vec3, t: f32) {
+    if g.interior.is_some() {
+        return;
+    }
+    for (i, d) in g.world.doors.iter().enumerate() {
+        if (d.pos.x - cam.x).abs() > 260.0 {
+            continue;
+        }
+        let col = if g.cleared[i] { neon(4) } else { neon(d.theme.neon()) };
+        let n = Vec3::new(d.front.x, 0.0, d.front.y);
+        let u = Vec3::new(-d.front.y, 0.0, d.front.x);
+        let m = Mat3 { x: u, y: Y, z: n };
+        let at = Vec3::new(d.pos.x, 0.0, d.pos.y);
+        draw_arch(at, &m, col, t, 5.0, 5.0);
+        p::draw_box(at + n * 1.8, Vec3::new(4.6, 0.04, 3.0), &m, col.scale(0.6), Mat::Glow);
+        let k = 0.55 + 0.35 * pulse(t, 2.0, i as f32);
+        p::draw_aabb(at + Y * 34.0, Vec3::new(0.5, 56.0, 0.5), col.scale(k), Mat::Glow);
+    }
+}
+
+/// A whole building interior: floor, walls, ceiling and furniture.
+fn draw_interior(it: &Interior, t: f32) {
+    let c = Vec3::new(it.centre.x, 0.0, it.centre.y);
+    let (hx, hz, h) = (it.half.x, it.half.y, it.height);
+    let col = neon(it.theme.neon());
+    let dark = Color::rgb(0.07, 0.05, 0.12);
+    // Floor.
+    match it.theme {
+        Theme::Casino => {
+            let (nx, nz) = ((hx / 3.0) as i32, (hz / 3.0) as i32);
+            for ix in 0..nx * 2 {
+                for iz in 0..nz * 2 {
+                    let a = (ix + iz) % 2 == 0;
+                    let carpet = if a { Color::rgb(0.45, 0.07, 0.18) } else { Color::rgb(0.30, 0.04, 0.12) };
+                    p::draw_aabb(c + Vec3::new(-hx + 1.5 + ix as f32 * 3.0, -0.05, -hz + 1.5 + iz as f32 * 3.0), Vec3::new(3.0, 0.1, 3.0), carpet, Mat::Lit);
+                }
+            }
+        }
+        Theme::Club => {
+            p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.05, 0.03, 0.09), Mat::Lit);
+            // Pulsing dance floor.
+            for ix in 0..8 {
+                for iz in 0..6 {
+                    let phase = t * 3.0 + ix as f32 * 0.7 + iz as f32 * 1.3;
+                    let k = 0.5 + 0.5 * phase.sin();
+                    let tile = neon(((ix + iz) as usize + (t * 1.5) as usize) % 6).scale(0.25 + 0.6 * k);
+                    p::draw_aabb(c + Vec3::new(-14.0 + ix as f32 * 3.5 + 1.75, 0.02, -9.0 + iz as f32 * 3.5 + 1.75), Vec3::new(3.3, 0.06, 3.3), tile, Mat::Glow);
+                }
+            }
+        }
+        Theme::Arcade => {
+            p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.04, 0.03, 0.10), Mat::Lit);
+            let g = col.scale(0.45);
+            let mut x = -hx + 2.0;
+            while x < hx {
+                p::draw_aabb(c + Vec3::new(x, 0.02, 0.0), Vec3::new(0.12, 0.04, hz * 2.0), g, Mat::Glow);
+                x += 4.0;
+            }
+            let mut z = -hz + 2.0;
+            while z < hz {
+                p::draw_aabb(c + Vec3::new(0.0, 0.02, z), Vec3::new(hx * 2.0, 0.04, 0.12), g, Mat::Glow);
+                z += 4.0;
+            }
+        }
+    }
+    // Walls with neon trim at the base and the top.
+    for (dx, dz, sx, sz) in [(-hx - 0.5, 0.0, 1.0, hz * 2.0 + 2.0), (hx + 0.5, 0.0, 1.0, hz * 2.0 + 2.0), (0.0, -hz - 0.5, hx * 2.0 + 2.0, 1.0), (0.0, hz + 0.5, hx * 2.0 + 2.0, 1.0)] {
+        p::draw_aabb(c + Vec3::new(dx, h * 0.5, dz), Vec3::new(sx, h, sz), dark, Mat::Lit);
+    }
+    let trim = col.scale(0.75 + 0.25 * pulse(t, 2.0, 0.0));
+    for y in [0.35, h - 0.6] {
+        p::draw_aabb(c + Vec3::new(-hx + 0.05, y, 0.0), Vec3::new(0.1, 0.25, hz * 2.0), trim, Mat::Glow);
+        p::draw_aabb(c + Vec3::new(hx - 0.05, y, 0.0), Vec3::new(0.1, 0.25, hz * 2.0), trim, Mat::Glow);
+        p::draw_aabb(c + Vec3::new(0.0, y, -hz + 0.05), Vec3::new(hx * 2.0, 0.25, 0.1), trim, Mat::Glow);
+        p::draw_aabb(c + Vec3::new(0.0, y, hz - 0.05), Vec3::new(hx * 2.0, 0.25, 0.1), trim, Mat::Glow);
+    }
+    // Ceiling and light strips.
+    p::draw_aabb(c + Vec3::new(0.0, h + 0.5, 0.0), Vec3::new(hx * 2.0 + 2.0, 1.0, hz * 2.0 + 2.0), dark, Mat::Lit);
+    for iz in [-1.0f32, 0.0, 1.0] {
+        let mut x = -hx + 6.0;
+        let mut k = 0.0;
+        while x < hx {
+            let on = 0.6 + 0.4 * (t * 2.0 + k + iz).sin();
+            p::draw_aabb(c + Vec3::new(x, h - 0.05, iz * hz * 0.55), Vec3::new(3.0, 0.1, 0.5), neon(it.theme.neon() + (k as usize % 2) * 2).scale(on), Mat::Glow);
+            x += 8.0;
+            k += 1.0;
+        }
+    }
+    // Exit door in the west wall (opens into the room, so its local z points east).
+    let m = Mat3 { x: Vec3::new(0.0, 0.0, 1.0), y: Y, z: Vec3::new(1.0, 0.0, 0.0) };
+    draw_arch(c + Vec3::new(-hx, 0.0, 0.0), &m, neon(4), t, 5.0, 5.0);
+    // Furniture.
+    for fu in &it.furniture {
+        draw_furniture(fu, it.height, t);
+    }
+}
+
+fn draw_furniture(f: &crate::interior::Furn, ceiling: f32, t: f32) {
+    let m = Mat3::from_yaw(f.yaw);
+    let base = Vec3::new(f.pos.x, 0.0, f.pos.y);
+    // Local x = front, z = across.
+    let put = |l: Vec3, size: Vec3, col: Color, mat: Mat| p::draw_box(base + m.mul_vec(l), size, &m, col, mat);
+    let nc = neon(f.col);
+    let body = Color::rgb(0.14, 0.12, 0.2);
+    match f.kind {
+        FurnKind::Slot => {
+            put(Vec3::new(0.0, 0.95, 0.0), Vec3::new(0.9, 1.9, 1.5), body.lerp(nc, 0.25), Mat::Lit);
+            let flick = 0.5 + 0.5 * (t * (3.0 + (f.col % 5) as f32) + f.col as f32 * 2.1).sin();
+            put(Vec3::new(0.46, 1.4, 0.0), Vec3::new(0.08, 0.6, 1.1), neon(f.col + 1).scale(0.4 + 0.6 * flick), Mat::Glow);
+            put(Vec3::new(0.0, 2.05, 0.0), Vec3::new(0.7, 0.25, 1.5), nc, Mat::Glow);
+            put(Vec3::new(0.46, 0.8, 0.0), Vec3::new(0.08, 0.2, 0.5), Color::rgb(0.95, 0.85, 0.3), Mat::Glow);
+        }
+        FurnKind::Table => {
+            put(Vec3::new(0.0, 0.45, 0.0), Vec3::new(2.2, 0.9, 2.2), Color::rgb(0.08, 0.45, 0.22), Mat::Lit);
+            put(Vec3::new(0.0, 0.92, 0.0), Vec3::new(2.4, 0.08, 2.4), nc, Mat::Glow);
+        }
+        FurnKind::Pillar => {
+            put(Vec3::new(0.0, ceiling * 0.5, 0.0), Vec3::new(1.2, ceiling, 1.2), body, Mat::Lit);
+            for y in [1.2, ceiling - 1.4] {
+                put(Vec3::new(0.0, y, 0.0), Vec3::new(1.35, 0.25, 1.35), nc.scale(0.7 + 0.3 * pulse(t, 2.5, f.pos.x)), Mat::Glow);
+            }
+        }
+        FurnKind::Bar => {
+            put(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.8, 1.2, 20.0), Color::rgb(0.22, 0.1, 0.08), Mat::Lit);
+            put(Vec3::new(0.45, 1.22, 0.0), Vec3::new(0.2, 0.06, 20.0), nc, Mat::Glow);
+            for k in 0..8 {
+                let z = -8.75 + k as f32 * 2.5;
+                put(Vec3::new(-0.6, 2.4, z), Vec3::new(0.3, 1.6, 1.8), neon(k + 1).scale(0.5 + 0.3 * pulse(t, 1.5, k as f32)), Mat::Glow);
+            }
+        }
+        FurnKind::Booth => {
+            put(Vec3::new(0.0, 0.65, 0.0), Vec3::new(3.0, 1.3, 6.0), body, Mat::Lit);
+            put(Vec3::new(0.0, 1.35, 0.0), Vec3::new(2.8, 0.1, 5.8), nc.scale(0.8), Mat::Glow);
+            for k in 0..6 {
+                put(Vec3::new(0.0, 1.5 + 0.9 * (0.5 + 0.5 * (t * 6.0 + k as f32).sin()), -2.5 + k as f32), Vec3::new(0.3, 1.0, 0.5), neon(k).scale(0.9), Mat::Glow);
+            }
+        }
+        FurnKind::Speaker => {
+            put(Vec3::new(0.0, 1.3, 0.0), Vec3::new(1.4, 2.6, 1.4), Color::rgb(0.06, 0.05, 0.08), Mat::Lit);
+            let thump = 0.7 + 0.3 * (t * 8.0).sin().abs();
+            put(Vec3::new(0.72, 0.8, 0.0), Vec3::new(0.06, 0.8 * thump, 0.8 * thump), nc, Mat::Glow);
+            put(Vec3::new(0.72, 1.9, 0.0), Vec3::new(0.06, 0.5, 0.5), nc.scale(0.6), Mat::Glow);
+        }
+        FurnKind::Sofa => {
+            put(Vec3::new(0.0, 0.3, 0.0), Vec3::new(1.1, 0.6, 2.6), nc.scale(0.45), Mat::Lit);
+            put(Vec3::new(-0.45, 0.8, 0.0), Vec3::new(0.25, 0.9, 2.6), nc.scale(0.35), Mat::Lit);
+        }
+        FurnKind::Cabinet => {
+            put(Vec3::new(0.0, 0.95, 0.0), Vec3::new(0.9, 1.9, 1.0), Color::rgb(0.08, 0.07, 0.14).lerp(nc, 0.2), Mat::Lit);
+            let flick = 0.5 + 0.5 * (t * (2.0 + (f.col % 4) as f32) + f.col as f32 * 1.7).sin();
+            put(Vec3::new(0.46, 1.25, 0.0), Vec3::new(0.08, 0.7, 0.75), neon(f.col + 2).scale(0.35 + 0.65 * flick), Mat::Glow);
+            put(Vec3::new(0.2, 0.85, 0.0), Vec3::new(0.5, 0.08, 0.9), nc.scale(0.6), Mat::Glow);
+            put(Vec3::new(0.0, 1.95, 0.0), Vec3::new(0.9, 0.2, 1.0), nc, Mat::Glow);
         }
     }
 }
@@ -948,6 +1128,14 @@ fn gauge(x: f32, y: f32, w: f32, h: f32, frac: f32, col: Color, label: &str, s: 
 }
 
 fn objective(g: &Game) -> String {
+    if let (Zone::Inside(di), Some(_)) = (g.zone, &g.interior) {
+        let name = g.world.doors[di].name;
+        return if g.cleared[di] {
+            format!("{name}: VAULT CRACKED. E at the exit door to leave")
+        } else {
+            format!("{name}: {} zombies left. Clear them to crack the vault!", g.zombies_inside())
+        };
+    }
     if g.flying && g.open_sky {
         return "OPEN SKY: endless saucers. Chain kills for a combo. Fly back over the map to land".to_owned();
     }
@@ -1014,6 +1202,10 @@ fn draw_hud(g: &Game) {
         draw_flight_hud(g);
     }
     draw_hit_marker(g);
+    if g.zone_fade > 0.0 {
+        let sz = p::screen_size();
+        p::draw_rect(0.0, 0.0, sz.x, sz.y, Color::rgba(0.0, 0.0, 0.0, g.zone_fade.min(1.0)));
+    }
     // Co-pilot AI status while the UFO is steering around a saucer.
     if g.flying && g.ufo.avoiding > 0.1 {
         let k = pulse(g.anim_time, 12.0, 0.0);
@@ -1299,8 +1491,35 @@ fn draw_labels(g: &Game) {
             shadow_text_c(pu.text, sp.x, sp.y, size, col);
         }
     }
-    if let Some(sp) = p::world_to_screen(Vec3::new(world::FINISH_X, 21.0, 0.0)) {
-        shadow_text_c("FINISH", sp.x, sp.y, 70.0 * s, neon(3));
+    if g.interior.is_none() {
+        if let Some(sp) = p::world_to_screen(Vec3::new(world::FINISH_X, 21.0, 0.0)) {
+            shadow_text_c("FINISH", sp.x, sp.y, 70.0 * s, neon(3));
+        }
+    }
+    // Door signs on the Strip, and the exit sign inside a building.
+    let cam = g.camera().pos;
+    for (i, d) in g.world.doors.iter().enumerate() {
+        if g.interior.is_some() {
+            break;
+        }
+        let at = Vec3::new(d.pos.x, 7.9, d.pos.y);
+        let dist = (at - cam).len();
+        if dist > 70.0 {
+            continue;
+        }
+        if let Some(sp) = p::world_to_screen(at) {
+            let size = (26.0 * s * (30.0 / dist.max(8.0)).clamp(0.5, 1.2)).max(13.0);
+            let txt = if g.cleared[i] { format!("{} (CLEARED)", d.name) } else { d.name.to_owned() };
+            let w = p::text_width(&txt, size);
+            p::draw_rect(sp.x - w * 0.5 - 8.0, sp.y - size * 0.85, w + 16.0, size * 1.1, Color::rgba(0.0, 0.0, 0.0, 0.55));
+            p::draw_text(&txt, sp.x - w * 0.5, sp.y, size, if g.cleared[i] { neon(4) } else { neon(d.theme.neon()) });
+        }
+    }
+    if let Some(it) = &g.interior {
+        let ex = it.centre + Vec2::new(-it.half.x, 0.0);
+        if let Some(sp) = p::world_to_screen(Vec3::new(ex.x + 0.5, 6.2, ex.y)) {
+            shadow_text_c("EXIT", sp.x, sp.y, 44.0 * s, neon(4));
+        }
     }
 }
 
