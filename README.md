@@ -186,6 +186,27 @@ turn the music off.
     (its door turns green). Press **E** at the green **EXIT** door to go back out. Your crew
     comes with you.
 
+### Real maps (Las Vegas Strip)
+
+The road, the finish line, the jump ramps, the buildings and the doors can all come from a
+map file instead of the made-up Strip. `data/vegas_strip.txt` holds the real **Las Vegas
+Strip** from OpenStreetMap (c) OpenStreetMap contributors, ODbL: the real road, the real
+building footprints (facades turned to the road) and real names on the doors of the big
+hotels. On the title screen **V** switches between the real Strip and the made-up neon one.
+If the data file is empty, the game just uses the neon Strip.
+
+To (re)generate the data, with network access to an Overpass server:
+
+```
+tools/fetch_map.sh                       # Tropicana Ave to the Wynn
+BBOX=36.09,-115.19,36.15,-115.14 tools/fetch_map.sh    # a different stretch (south,west,north,east)
+CLOWNPUNK_MAP=my_map.txt cargo run --release           # play any map file
+```
+
+`tools/osm_to_map.py` does the conversion (standard library only): it fits the road's axis,
+rotates the map so the Strip runs along +X, samples the centre line, and reduces each building
+to its bounding rectangle with a height from the OSM tags.
+
 ### Collision-avoidance AI
 
 Every saucer predicts its neighbours' closest approach over the next 3.5 seconds from
@@ -211,6 +232,7 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/render.rs` | Draws the scene, first-person hands/board/dashboard, HUD and menus, using only `platform`. |
 | `src/platform.rs` | **The only file that calls macroquad.** Window, input, camera, drawing, random. |
 | `src/math.rs` | Tiny `Vec2` / `Vec3` / `Mat3` / `Color` so gameplay does not depend on any engine's types. |
+| `src/citymap.rs` | The **real-map** loader (road centre line + building footprints) and its file format. |
 | `src/interior.rs` | **Building interiors** (casino / club / arcade): floor plan, furniture, collision boxes. |
 | `src/sfx.rs` | The **sound effects** (shots, booms, shield, pickups...), synthesised at startup. |
 | `src/save.rs` | The tiny plain-text **save file** (best score and stats). |

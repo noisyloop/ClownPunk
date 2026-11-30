@@ -425,7 +425,7 @@ fn draw_ground(cam_x: f32) {
     // is a rotated box, slightly longer than its pitch so bends leave no gaps.
     let tile = 8.0;
     let reach = 250.0;
-    let end_x = world::FINISH_X + 40.0;
+    let end_x = world::finish_x() + 40.0;
     let first = (((cam_x - reach).max(world::STRIP_START - 12.0)) / tile).floor() as i32;
     let last = (((cam_x + reach).min(end_x)) / tile).ceil() as i32;
     for k in first..last {
@@ -469,7 +469,7 @@ fn draw_ramps(w: &World, cam_x: f32, t: f32) {
         let m = Mat3::rot_z(ang);
         let slab_len = (r.len * r.len + r.h * r.h).sqrt();
         let nrm = Vec3::new(-ang.sin(), ang.cos(), 0.0);
-        let mid = Vec3::new(r.x0 + r.len * 0.5, r.h * 0.5, 0.0);
+        let mid = Vec3::new(r.x0 + r.len * 0.5, r.h * 0.5, r.z0);
         let accent = neon(i + 3);
         // Surface slab + glowing rails.
         p::draw_box(mid - nrm * 0.2, Vec3::new(slab_len, 0.4, r.half_w * 2.0), &m, Color::rgb(0.22, 0.16, 0.34), Mat::Lit);
@@ -480,7 +480,7 @@ fn draw_ramps(w: &World, cam_x: f32, t: f32) {
         for j in 0..5 {
             let u = (j as f32 + 0.6) / 5.2;
             let glow = pulse(t, 6.0, -(j as f32) * 0.9);
-            let pos = Vec3::new(r.x0 + r.len * u, r.h * u, 0.0) + nrm * 0.07;
+            let pos = Vec3::new(r.x0 + r.len * u, r.h * u, r.z0) + nrm * 0.07;
             p::draw_box(pos, Vec3::new(0.7, 0.06, r.half_w * 1.5), &m, YELLOW.scale(0.35 + 0.65 * glow), Mat::Glow);
         }
         // Solid fill under the slab (stepped, kept just inside the slab's width).
@@ -489,22 +489,22 @@ fn draw_ramps(w: &World, cam_x: f32, t: f32) {
             let top = r.h * j as f32 / n as f32;
             if top > 0.1 {
                 let sx = r.x0 + r.len * (j as f32 + 0.5) / n as f32;
-                p::draw_aabb(Vec3::new(sx, top * 0.5, 0.0), Vec3::new(r.len / n as f32, top, r.half_w * 2.0 - 0.15), Color::rgb(0.14, 0.1, 0.22), Mat::Lit);
+                p::draw_aabb(Vec3::new(sx, top * 0.5, r.z0), Vec3::new(r.len / n as f32, top, r.half_w * 2.0 - 0.15), Color::rgb(0.14, 0.1, 0.22), Mat::Lit);
             }
         }
         // Tall beacons at the entrance.
         for s in [-1.0f32, 1.0] {
             let k = 0.55 + 0.45 * pulse(t, 3.0, s);
-            p::draw_aabb(Vec3::new(r.x0 - 2.0, 7.0, s * (r.half_w + 2.0)), Vec3::new(0.5, 14.0, 0.5), Color::rgb(1.0, 0.55, 0.1).scale(k), Mat::Glow);
+            p::draw_aabb(Vec3::new(r.x0 - 2.0, 7.0, r.z0 + s * (r.half_w + 2.0)), Vec3::new(0.5, 14.0, 0.5), Color::rgb(1.0, 0.55, 0.1).scale(k), Mat::Glow);
         }
         // Landing zone: striped pad with edge lines.
         let pad0 = r.x0 + r.len + 10.0;
         for j in 0..9 {
             let g = pulse(t, 4.0, j as f32 * -0.7);
-            p::draw_aabb(Vec3::new(pad0 + j as f32 * 5.5, 0.03, 0.0), Vec3::new(1.2, 0.03, 18.0), Color::rgb(0.2, 1.0, 0.5).scale(0.3 + 0.5 * g), Mat::Glow);
+            p::draw_aabb(Vec3::new(pad0 + j as f32 * 5.5, 0.03, r.z0), Vec3::new(1.2, 0.03, 18.0), Color::rgb(0.2, 1.0, 0.5).scale(0.3 + 0.5 * g), Mat::Glow);
         }
         for s in [-1.0f32, 1.0] {
-            p::draw_aabb(Vec3::new(pad0 + 22.0, 0.03, s * 9.0), Vec3::new(50.0, 0.03, 0.25), Color::rgb(0.2, 1.0, 0.5), Mat::Glow);
+            p::draw_aabb(Vec3::new(pad0 + 22.0, 0.03, r.z0 + s * 9.0), Vec3::new(50.0, 0.03, 0.25), Color::rgb(0.2, 1.0, 0.5), Mat::Glow);
         }
     }
 }
@@ -683,7 +683,7 @@ fn draw_van(pr: &Prop) {
 }
 
 fn draw_finish_arch(cam_x: f32, t: f32) {
-    let fx = world::FINISH_X;
+    let fx = world::finish_x();
     if (fx - cam_x).abs() > 380.0 {
         return;
     }
@@ -1140,10 +1140,10 @@ fn objective(g: &Game) -> String {
         return "OPEN SKY: endless saucers. Chain kills for a combo. Fly back over the map to land".to_owned();
     }
     if g.flying {
-        return format!("FINISH ARCH {:.0} m away. Shoot the saucers! F = land & exit", (world::FINISH_X - g.ufo.pos.x).max(0.0));
+        return format!("FINISH ARCH {:.0} m away. Shoot the saucers! F = land & exit", (world::finish_x() - g.ufo.pos.x).max(0.0));
     }
     if let Some(ci) = g.drive {
-        format!("FINISH ARCH {:.0} m away. Shift = turbo, ramps = air, F = get out", (world::FINISH_X - g.cars[ci].pos.x).max(0.0))
+        format!("FINISH ARCH {:.0} m away. Shift = turbo, ramps = air, F = get out", (world::finish_x() - g.cars[ci].pos.x).max(0.0))
     } else {
         "Shoot zombies (click). Press E next to any car to get in and drive".to_owned()
     }
@@ -1492,7 +1492,7 @@ fn draw_labels(g: &Game) {
         }
     }
     if g.interior.is_none() {
-        if let Some(sp) = p::world_to_screen(Vec3::new(world::FINISH_X, 21.0, 0.0)) {
+        if let Some(sp) = p::world_to_screen(Vec3::new(world::finish_x(), 21.0, 0.0)) {
             shadow_text_c("FINISH", sp.x, sp.y, 70.0 * s, neon(3));
         }
     }
@@ -1569,6 +1569,8 @@ fn draw_title(g: &Game) {
         shadow_text_c("Click or press ENTER to start", cx, sz.y * 0.88, 38.0 * s, YELLOW);
     }
     shadow_text_c("(Q quits)", cx, sz.y * 0.93, 20.0 * s, Color::rgb(0.7, 0.7, 0.8));
+    let map = format!("MAP: {}   (V to change)", world::active_map().map_or("NEON STRIP (made up)", |m| m.title));
+    shadow_text_c(&map, cx, sz.y * 0.46, 26.0 * s, neon(1));
     if g.save.high_score > 0 {
         shadow_text_c(&format!("BEST SCORE  {}", g.save.high_score), cx, sz.y * 0.5, 30.0 * s, YELLOW);
     }

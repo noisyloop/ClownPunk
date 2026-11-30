@@ -6,6 +6,7 @@
 //! deterministic and independent of frame rate.
 mod allies;
 mod car;
+mod citymap;
 mod collision;
 mod icon;
 mod interior;
@@ -30,7 +31,7 @@ async fn app() {
     platform::seed_rng();
     platform::start_music(&music::wav_bytes()).await;
     platform::load_sfx(&sfx::Sfx::ALL.map(sfx::wav_bytes)).await;
-    let mut game = Game::new();
+    let mut game = Game::new_for(citymap::MapKind::Vegas);
     let mut accumulator = 0.0f32;
     let mut input = platform::Input::default();
 
@@ -63,6 +64,7 @@ async fn app() {
         input.pause |= fresh.pause;
         input.restart |= fresh.restart;
         input.quit |= fresh.quit;
+        input.map_toggle |= fresh.map_toggle;
         input.weapon = if fresh.weapon != 0 { fresh.weapon } else { input.weapon };
         input.weapon_step += fresh.weapon_step;
         input.look_dx += fresh.look_dx;

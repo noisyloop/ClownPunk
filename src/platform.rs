@@ -79,6 +79,7 @@ pub struct Input {
     pub restart: bool,  // (edge) R
     pub quit: bool,     // (edge) Q, only acted upon in menus
     pub music: bool,    // (edge) M, toggles the music
+    pub map_toggle: bool, // (edge) V on the title screen: switch map
     pub weapon: u8,     // (edge) 1/2/3 selects a UFO weapon (0 = none)
     pub weapon_step: i8, // (edge) mouse wheel: +1 next / -1 previous weapon
     /// Mouse movement this frame in pixels (+x right, +y down); 0 unless captured.
@@ -102,6 +103,7 @@ impl Input {
         self.quit = false;
         self.music = false;
         self.weapon = 0;
+        self.map_toggle = false;
         self.weapon_step = 0;
         self.look_dx = 0.0;
         self.look_dy = 0.0;
@@ -169,6 +171,7 @@ pub fn poll_input() -> Input {
         restart: is_key_pressed(KeyCode::R),
         quit: is_key_pressed(KeyCode::Q),
         music: is_key_pressed(KeyCode::M),
+        map_toggle: is_key_pressed(KeyCode::V),
         weapon: if is_key_pressed(KeyCode::Key1) {
             1
         } else if is_key_pressed(KeyCode::Key2) {
