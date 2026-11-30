@@ -69,6 +69,7 @@ pub struct Input {
     pub interact: bool, // (edge) E
     pub exit_car: bool, // (edge) F
     pub shoot: bool,    // (edge) left mouse
+    pub fire_held: bool, // held: left mouse (the UFO weapons auto-fire)
     pub turbo: bool,    // held: Shift
     pub up: bool,       // held: Space (UFO climbs)
     pub down: bool,     // held: C / Ctrl (UFO descends)
@@ -78,6 +79,9 @@ pub struct Input {
     pub restart: bool,  // (edge) R
     pub quit: bool,     // (edge) Q, only acted upon in menus
     pub music: bool,    // (edge) M, toggles the music
+    pub map_toggle: bool, // (edge) V on the title screen: switch map
+    pub weapon: u8,     // (edge) 1/2/3 selects a UFO weapon (0 = none)
+    pub weapon_step: i8, // (edge) mouse wheel: +1 next / -1 previous weapon
     /// Mouse movement this frame in pixels (+x right, +y down); 0 unless captured.
     pub look_dx: f32,
     pub look_dy: f32,
@@ -98,6 +102,9 @@ impl Input {
         self.restart = false;
         self.quit = false;
         self.music = false;
+        self.weapon = 0;
+        self.map_toggle = false;
+        self.weapon_step = 0;
         self.look_dx = 0.0;
         self.look_dy = 0.0;
     }
@@ -154,6 +161,7 @@ pub fn poll_input() -> Input {
         interact: is_key_pressed(KeyCode::E),
         exit_car: is_key_pressed(KeyCode::F),
         shoot: click && captured,
+        fire_held: captured && is_mouse_button_down(MouseButton::Left),
         turbo: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift),
         up: is_key_down(KeyCode::Space),
         down: is_key_down(KeyCode::C) || is_key_down(KeyCode::LeftControl),
@@ -163,6 +171,20 @@ pub fn poll_input() -> Input {
         restart: is_key_pressed(KeyCode::R),
         quit: is_key_pressed(KeyCode::Q),
         music: is_key_pressed(KeyCode::M),
+        map_toggle: is_key_pressed(KeyCode::V),
+        weapon: if is_key_pressed(KeyCode::Key1) {
+            1
+        } else if is_key_pressed(KeyCode::Key2) {
+            2
+        } else if is_key_pressed(KeyCode::Key3) {
+            3
+        } else {
+            0
+        },
+        weapon_step: {
+            let w = mouse_wheel().1;
+            if w > 0.0 { 1 } else if w < 0.0 { -1 } else { 0 }
+        },
         look_dx: dx,
         look_dy: dy,
     }
@@ -189,8 +211,40 @@ pub async fn start_music(wav: &[u8]) {
     }
 }
 
-/// Mute / unmute the soundtrack (M key).
+thread_local! {
+    static SFX: RefCell<Vec<Option<mq::audio::Sound>>> = const { RefCell::new(Vec::new()) };
+    static SFX_ON: RefCell<bool> = const { RefCell::new(true) };
+}
+
+/// Load every sound effect (index = `Sfx as usize`). Quiet if there is no audio device.
+pub async fn load_sfx(wavs: &[Vec<u8>]) {
+    if env("CLOWNPUNK_NO_MUSIC").is_some() {
+        return;
+    }
+    let mut v = Vec::new();
+    for w in wavs {
+        v.push(mq::audio::load_sound_from_bytes(w).await.ok());
+    }
+    SFX.with(|s| *s.borrow_mut() = v);
+}
+
+pub fn play_sfx(index: usize, volume: f32) {
+    if !SFX_ON.with(|o| *o.borrow()) {
+        return;
+    }
+    SFX.with(|s| {
+        if let Some(Some(sound)) = s.borrow().get(index) {
+            mq::audio::play_sound(sound, mq::audio::PlaySoundParams { looped: false, volume: volume.clamp(0.0, 1.0) });
+        }
+    });
+}
+
+/// Mute / unmute the soundtrack and the effects (M key).
 pub fn toggle_music() {
+    SFX_ON.with(|o| {
+        let v = *o.borrow();
+        *o.borrow_mut() = !v;
+    });
     MUSIC.with(|m| {
         if let Some((sound, on)) = m.borrow_mut().as_mut() {
             *on = !*on;

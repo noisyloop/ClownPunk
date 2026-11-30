@@ -65,7 +65,9 @@ Linux only. Unpack and run `clownpunk`:
 
 All releases: <https://github.com/noisyloop/ClownPunk/releases> (each release also lists SHA256 checksums in `SHA256SUMS.txt`).
 
-Note: the build is unsigned. `chmod +x clownpunk` if needed.
+Note: the build is unsigned. `chmod +x clownpunk` if needed. A Linux executable can't carry an
+icon, so the zip also has `clownpunk.png` and `install-shortcut.sh`: run the script once to add
+ClownPunk, with its icon, to your applications menu.
 
 [![Build](https://github.com/noisyloop/ClownPunk/actions/workflows/build.yml/badge.svg)](https://github.com/noisyloop/ClownPunk/actions/workflows/build.yml)
 
@@ -107,7 +109,8 @@ turn the music off.
 | **W** / **S** | fly forward / back                                      |
 | **A** / **D** | strafe left / right                                     |
 | **Space** / **C** (or Ctrl) | climb / descend (hold)                    |
-| **Left click**| fire the twin cannons                                   |
+| **Left click**| fire the current weapon (hold to keep firing)           |
+| **1 / 2 / 3** or **mouse wheel** | switch weapon: cannons / spread / missiles |
 | **Shift** (hold) | boost (tank drains, then refills)                    |
 | **Right click** / **G** | clown lasers, same as everywhere           |
 | **F**         | land (descend to about 3 m) and step out                |
@@ -157,6 +160,52 @@ turn the music off.
     swarm of raider saucers (6, growing to 14 as you shoot them) circles you. Raiders are
     worth 100 points, Strip saucers 50, and kills within 3 s of each other chain a combo up
     to x5. There is nothing to land on off the map, so fly back to land.
+13. **Raiders fight back.** Out in the open sky the raiders shoot bolts at you. A **shield**
+    soaks them (and recharges after 4 s without a hit); with the shield down every hit costs
+    a heart, and 0 hearts is Game Over. Three kinds: **drones** (1 hit, shoot from afar),
+    **hunters** (2 hits, stick close, worth double) and, after a while, slow **heavies**
+    (5 hits, fire a spread of three, worth 4x). Shot-down raiders sometimes drop a green
+    **repair** (a heart and a full shield) or yellow **missile ammo**; fly into them.
+14. **Weapons.** **Cannons**: fast and accurate. **Spread**: five pellets in a cone, 55 m range,
+    shreds anything close. **Missiles**: slow homing rockets with a 9 m blast that damages
+    everything near it (8 max, one recharges every 5 s).
+15. **Radar and markers.** While flying, the radar (bottom right, heading up) shows saucers,
+    incoming bolts and pickups, and coloured dots on the screen edge point at raiders you
+    can't see. Damaged raiders show a health bar; the crosshair flashes an X on a hit (red on
+    a kill) and big kills freeze the game for a blink.
+16. **Score and saves.** Points for every kill (zombies 10, saucers 50-100 x type x combo).
+    The best score, best combo and run count are saved to `~/.local/share/clownpunk/save.txt`
+    (`%APPDATA%` on Windows, or `$CLOWNPUNK_SAVE`). The Game Over and Win screens show a summary.
+    **M** mutes the music and the sound effects (all synthesised in code).
+17. **Buildings.** About a dozen buildings along the Strip have a glowing **door** in the
+    sidewalk wall (a beacon, a sign and a floor mat; look for the tall coloured light beams).
+    On foot, stand at one and press **E** to go in. There are three kinds: a **casino**
+    (rows of slot machines), a **nightclub** (pulsing dance floor, bar, DJ booth) and an
+    **arcade** (cabinets). Each is full of zombies; clear them all to crack the **vault**:
+    +500 points, a heart, full clown lasers, missiles and shield. A building pays out once
+    (its door turns green). Press **E** at the green **EXIT** door to go back out. Your crew
+    comes with you.
+
+### Real maps (Las Vegas Strip)
+
+The road, the finish line, the jump ramps, the buildings and the doors can all come from a
+map file instead of the made-up Strip. `data/vegas_strip.txt` holds the real **Las Vegas
+Strip** from OpenStreetMap (c) OpenStreetMap contributors, ODbL: the real road, the real
+building footprints (facades turned to the road) and real names on the doors of the big
+hotels. On the title screen **V** switches between the real Strip and the made-up neon one.
+If the data file is empty, the game just uses the neon Strip.
+
+To (re)generate the data, with network access to an Overpass server:
+
+```
+tools/fetch_map.sh                       # Tropicana Ave to the Wynn
+BBOX=36.09,-115.19,36.15,-115.14 tools/fetch_map.sh    # a different stretch (south,west,north,east)
+CLOWNPUNK_MAP=my_map.txt cargo run --release           # play any map file
+```
+
+`tools/osm_to_map.py` does the conversion (standard library only): it fits the road's axis,
+rotates the map so the Strip runs along +X, samples the centre line, and reduces each building
+to its bounding rectangle with a height from the OSM tags.
 
 ### Collision-avoidance AI
 
@@ -183,6 +232,10 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/render.rs` | Draws the scene, first-person hands/board/dashboard, HUD and menus, using only `platform`. |
 | `src/platform.rs` | **The only file that calls macroquad.** Window, input, camera, drawing, random. |
 | `src/math.rs` | Tiny `Vec2` / `Vec3` / `Mat3` / `Color` so gameplay does not depend on any engine's types. |
+| `src/citymap.rs` | The **real-map** loader (road centre line + building footprints) and its file format. |
+| `src/interior.rs` | **Building interiors** (casino / club / arcade): floor plan, furniture, collision boxes. |
+| `src/sfx.rs` | The **sound effects** (shots, booms, shield, pickups...), synthesised at startup. |
+| `src/save.rs` | The tiny plain-text **save file** (best score and stats). |
 | `src/music.rs` | The **punk soundtrack**, synthesised in code (distorted power chords, bass, drums) and played on a loop. |
 | `src/icon.rs` | The clown **window / taskbar / .exe icon**, drawn in code. |
 | `src/smoke.rs` | Optional headless screenshot test (only active with an env var). |

@@ -20,7 +20,11 @@ use crate::collision::Obb;
 use crate::math::{angle_diff, approach, Color, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range, Input};
 use crate::player::{self, Player};
-use crate::ufo::{self, Neighbour, Ufo};
+use crate::save::{self, Save};
+use crate::citymap::{self, MapKind};
+use crate::interior::{self, Interior};
+use crate::sfx::Sfx;
+use crate::ufo::{self, Kind, Neighbour, Ufo};
 use crate::world::{self, World};
 use crate::zombies::{self, ZState, Zombie};
 
@@ -56,8 +60,90 @@ pub const LASER_TTL: f32 = 0.6;
 pub struct Boom {
     pub pos: Vec3,
     pub ttl: f32,
+    /// 1.0 for a downed saucer, bigger for a missile blast.
+    pub size: f32,
 }
 pub const BOOM_TTL: f32 = 0.7;
+
+/// Where the player is: out on the Strip, or inside the building behind door `n`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Strip,
+    Inside(usize),
+}
+
+/// Reward for clearing a building.
+const VAULT_POINTS: u32 = 500;
+/// How close you must stand to a door to use it.
+const DOOR_RANGE: f32 = 6.5;
+
+/// What the UFO is shooting. Switch with 1 / 2 / 3 or the mouse wheel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weapon {
+    /// Fast, accurate, 1 damage a shot.
+    Cannons,
+    /// Five pellets in a cone, short range: shreds anything close.
+    Spread,
+    /// Slow homing missile with a blast that hits everything near it (limited ammo).
+    Missiles,
+}
+
+impl Weapon {
+    pub const ALL: [Weapon; 3] = [Weapon::Cannons, Weapon::Spread, Weapon::Missiles];
+    pub fn name(self) -> &'static str {
+        match self {
+            Weapon::Cannons => "CANNONS",
+            Weapon::Spread => "SPREAD",
+            Weapon::Missiles => "MISSILES",
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// An enemy bolt flying at your UFO.
+#[derive(Clone, Copy)]
+pub struct Bolt {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub ttl: f32,
+    /// Shield it strips (1.0 = a full shield).
+    pub dmg: f32,
+}
+
+/// One of your homing missiles.
+#[derive(Clone, Copy)]
+pub struct Rocket {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub ttl: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PickupKind {
+    /// Restores a heart and the whole shield.
+    Repair,
+    /// Three missiles.
+    Ammo,
+}
+
+/// Dropped by downed raiders; fly into it.
+pub struct Pickup {
+    pub pos: Vec3,
+    pub kind: PickupKind,
+    pub ttl: f32,
+}
+
+pub const MAX_MISSILES: f32 = 8.0;
+const MISSILE_SPEED: f32 = 42.0;
+const MISSILE_BLAST: f32 = 9.0;
+const SPREAD_RANGE: f32 = 55.0;
+const SPREAD_COOLDOWN: f32 = 0.55;
+const MISSILE_COOLDOWN: f32 = 0.8;
+const BOLT_SPEED: f32 = 34.0;
+/// Seconds without a hit before the UFO shield recharges.
+const SHIELD_DELAY: f32 = 4.0;
 
 /// Floating comic-book text ("BONK!") anchored in the world.
 pub struct Popup {
@@ -120,6 +206,38 @@ pub struct Game {
     /// Wild saucers roaming the lot and the Strip. They avoid each other and you.
     pub saucers: Vec<Ufo>,
     pub saucers_down: u32,
+    /// Which map this run is on (the made-up Strip or the real one).
+    pub map: MapKind,
+    pub zone: Zone,
+    /// The building you are in (None on the Strip).
+    pub interior: Option<Interior>,
+    /// Which doors' buildings are cleared (parallel to `world.doors`).
+    pub cleared: Vec<bool>,
+    /// Statics count before the interior's boxes were added.
+    base_statics: usize,
+    /// Fade-from-black after going through a door (1 -> 0).
+    pub zone_fade: f32,
+    pub weapon: Weapon,
+    /// Homing missiles left (regenerates slowly).
+    pub missiles: f32,
+    pub bolts: Vec<Bolt>,
+    pub rockets: Vec<Rocket>,
+    pub pickups: Vec<Pickup>,
+    /// UFO shield 0..1. It soaks bolts; at 0 they cost hearts.
+    pub ufo_shield: f32,
+    shield_cd: f32,
+    pub shield_flash: f32,
+    /// Crosshair hit marker (seconds left) and whether the hit was a kill.
+    pub hit_marker: f32,
+    pub hit_kill: bool,
+    /// A short freeze on big hits.
+    hitstop: f32,
+    pub best_combo: u32,
+    pub save: Save,
+    pub new_best: bool,
+    run_saved: bool,
+    /// Sound effects queued for the platform layer (deduplicated per frame).
+    pub sfx: Vec<(Sfx, f32)>,
     /// Points from shooting saucers (raiders in the open sky are worth double).
     pub score: u32,
     /// Chain kills within `COMBO_WINDOW` seconds raise the multiplier (max 5).
@@ -159,9 +277,24 @@ pub struct Game {
 }
 
 impl Game {
-    /// Fresh random run (new lot layout, new car colours, new zombies).
+    /// Fresh random run on the made-up Strip (new lot layout, car colours, zombies).
+    #[allow(dead_code)] // the game itself starts via `new_for`; tests use this
     pub fn new() -> Game {
+        Game::new_for(MapKind::Neon)
+    }
+
+    /// A fresh run on the chosen map (falls back to the made-up Strip if the map is missing).
+    pub fn new_for(kind: MapKind) -> Game {
+        let map = if kind == MapKind::Vegas { citymap::vegas() } else { None };
+        Game::new_on(map)
+    }
+
+    /// A fresh run on exactly this map (None = the made-up Strip).
+    pub fn new_on(map: Option<&'static citymap::CityMap>) -> Game {
+        let kind = if map.is_some() { MapKind::Vegas } else { MapKind::Neon };
+        world::set_active(map);
         let world = World::generate();
+        let door_count = world.doors.len();
         let mut g = Game {
             mode: Mode::Title,
             world,
@@ -173,6 +306,28 @@ impl Game {
             flying: false,
             saucers: Vec::new(),
             saucers_down: 0,
+            map: kind,
+            zone: Zone::Strip,
+            interior: None,
+            cleared: vec![false; door_count],
+            base_statics: 0,
+            zone_fade: 0.0,
+            weapon: Weapon::Cannons,
+            missiles: 4.0,
+            bolts: Vec::new(),
+            rockets: Vec::new(),
+            pickups: Vec::new(),
+            ufo_shield: 1.0,
+            shield_cd: 0.0,
+            shield_flash: 0.0,
+            hit_marker: 0.0,
+            hit_kill: false,
+            hitstop: 0.0,
+            best_combo: 0,
+            save: save::load(),
+            new_best: false,
+            run_saved: false,
+            sfx: Vec::new(),
             score: 0,
             combo: 0,
             combo_timer: 0.0,
@@ -262,7 +417,7 @@ impl Game {
         }
         // Groups of 1-3 shamblers all the way down the Strip, to shoot or run over.
         let mut x = world::STRIP_START + 50.0;
-        while x < world::FINISH_X - 40.0 {
+        while x < world::finish_x() - 40.0 {
             let group = 1 + (rand_range(0.0, 3.0) as usize); // 1..=3
             for _ in 0..group {
                 let gx = x + rand_range(-6.0, 6.0);
@@ -308,7 +463,7 @@ impl Game {
             n += 1;
         }
         let mut x = world::STRIP_START + 60.0;
-        while x < world::FINISH_X - 30.0 {
+        while x < world::finish_x() - 30.0 {
             for _ in 0..2 {
                 place(&mut self.saucers, x + rand_range(-20.0, 20.0), n);
                 n += 1;
@@ -354,6 +509,12 @@ impl Game {
         self.anim_time += dt;
         match self.mode {
             Mode::Title => {
+                if input.map_toggle {
+                    let other = if self.map == MapKind::Neon { MapKind::Vegas } else { MapKind::Neon };
+                    if citymap::available(other) {
+                        *self = Game::new_for(other);
+                    }
+                }
                 if input.confirm {
                     self.start_run();
                 }
@@ -366,16 +527,19 @@ impl Game {
                     self.mode = Mode::Playing;
                 }
                 if input.restart {
-                    *self = Game::new();
+                    *self = Game::new_for(self.map);
                     self.start_run();
                 }
                 if input.quit {
+                    if self.score > 0 {
+                        self.finish_run();
+                    }
                     self.quit = true;
                 }
             }
             Mode::GameOver | Mode::Won => {
                 if input.restart {
-                    *self = Game::new();
+                    *self = Game::new_for(self.map);
                     self.start_run();
                 }
             }
@@ -388,7 +552,19 @@ impl Game {
             self.mode = Mode::Paused;
             return;
         }
+        self.hit_marker = (self.hit_marker - dt).max(0.0);
+        self.shield_flash = (self.shield_flash - dt).max(0.0);
+        self.zone_fade = (self.zone_fade - dt * 2.5).max(0.0);
+        if self.hitstop > 0.0 {
+            self.hitstop -= dt; // a brief freeze on big hits
+            return;
+        }
         self.run_time += dt;
+        self.missiles = (self.missiles + dt / 5.0).min(MAX_MISSILES);
+        self.shield_cd -= dt;
+        if self.shield_cd <= 0.0 {
+            self.ufo_shield = (self.ufo_shield + 0.12 * dt).min(1.0);
+        }
         self.shake = (self.shake - dt * 3.0).max(0.0);
         self.laser_flash = (self.laser_flash - dt).max(0.0);
         self.laser_burst = (self.laser_burst - dt).max(0.0);
@@ -423,6 +599,10 @@ impl Game {
         }
         self.update_open_sky(dt);
         self.update_saucers(dt);
+        self.update_raider_fire(dt);
+        self.update_bolts(dt);
+        self.update_rockets(dt);
+        self.update_pickups(dt);
 
         // Cars nobody is driving coast to a stop and animate their trunks.
         for i in 0..self.cars.len() {
@@ -435,9 +615,11 @@ impl Game {
         self.update_laser(input);
         self.update_allies(dt);
         self.update_zombies(dt);
+        self.check_building_cleared();
 
         if self.player.health <= 0 {
             self.mode = Mode::GameOver;
+            self.finish_run();
         }
     }
 
@@ -462,18 +644,19 @@ impl Game {
         self.player.shoot_cd = SHOT_COOLDOWN;
         self.player.recoil = 1.0;
         self.player.muzzle = 0.07;
+        self.play(Sfx::Pistol, 0.55);
         let origin = self.player.eye();
         let dir = self.player.shot_dir();
         let right = Vec2::from_yaw(self.player.yaw).right_of();
         let muzzle = origin + Vec3::from_xz(right * 0.22, -0.18) + dir * 0.6;
-        self.shoot(origin, dir, muzzle, obstacles, false);
+        self.shoot(origin, dir, muzzle, obstacles, false, 1.0, SHOT_RANGE);
     }
 
     /// HITSCAN SHOT: an instantaneous ray from `origin` along `dir`. We find
     /// the nearest thing it touches among: world boxes, the ground, zombie
     /// hit-spheres and saucers. A zombie or saucer that is nearest dies.
-    fn shoot(&mut self, origin: Vec3, dir: Vec3, muzzle: Vec3, obstacles: &[Obb], from_ufo: bool) {
-        let mut best = SHOT_RANGE;
+    fn shoot(&mut self, origin: Vec3, dir: Vec3, muzzle: Vec3, obstacles: &[Obb], from_ufo: bool, dmg: f32, range: f32) {
+        let mut best = range;
         for b in obstacles {
             if let Some(t) = b.ray(origin, dir, best) {
                 best = best.min(t);
@@ -509,13 +692,13 @@ impl Game {
         self.tracers.push(Tracer { from: muzzle, to: origin + dir * best, ttl: 0.12, ally: from_ufo });
 
         if let Some(i) = saucer_hit {
-            self.destroy_saucer(i);
+            self.damage_saucer(i, dmg);
         }
         if let Some(i) = hit {
             let away = Vec2::new(dir.x, dir.z).norm();
             let pos = self.zombies[i].pos;
             self.zombies[i].kill(away * 7.0);
-            self.kills += 1;
+            self.zombie_down();
             self.laser_charge = (self.laser_charge + LASER_PER_KILL).min(1.0);
             let texts = ["BONK!", "BOING!", "POW!", "WHAM!"];
             let text = texts[(rand_range(0.0, 4.0) as usize) % 4];
@@ -528,14 +711,27 @@ impl Game {
         self.saucers[i].alive = false;
         self.saucers_down += 1;
         let free = self.saucers[i].free;
+        let kind = self.saucers[i].kind;
         self.combo = if self.combo_timer > 0.0 { (self.combo + 1).min(5) } else { 1 };
+        self.best_combo = self.best_combo.max(self.combo);
         self.combo_timer = COMBO_WINDOW;
-        self.score += (if free { RAIDER_POINTS } else { SAUCER_POINTS }) * self.combo;
+        self.hit_marker = 0.35;
+        self.hit_kill = true;
+        self.hitstop = if kind == Kind::Heavy { 0.09 } else { 0.045 };
+        self.sfx_at(Sfx::Boom, c, 1.0);
+        if self.combo > 1 {
+            self.play(Sfx::Combo, 0.5);
+        }
+        if free {
+            self.drop_pickup(c, kind);
+        }
+        let base = if free { RAIDER_POINTS } else { SAUCER_POINTS } * if kind == Kind::Drone { 1 } else if kind == Kind::Hunter { 2 } else { 4 };
+        self.score += base * self.combo;
         if free {
             self.sky_kills += 1;
         }
         self.laser_charge = (self.laser_charge + 0.12).min(1.0);
-        self.booms.push(Boom { pos: c, ttl: BOOM_TTL });
+        self.booms.push(Boom { pos: c, ttl: BOOM_TTL, size: if kind == Kind::Heavy { 1.8 } else { 1.0 } });
         self.popups.push(Popup { pos: c + Vec3::new(0.0, 2.5, 0.0), text: "BOOM!", ttl: 0.9 });
         self.shake = self.shake.max(0.3);
     }
@@ -552,7 +748,40 @@ impl Game {
                 best = Some((ci, d));
             }
         }
+        // Doors: out on the Strip, a building's door; inside, the exit.
         let ufo_d = self.ufo.pos.dist(pp);
+        let car_close = best.is_some() || ufo_d < ENTER_RANGE + 0.8;
+        match self.zone {
+            Zone::Inside(_) => {
+                let at = self.interior.as_ref().map(|i| i.exit_spot());
+                if at.map_or(false, |p| p.dist(pp) < 5.0) {
+                    self.prompt = Some("E: Leave the building".to_owned());
+                    if input.interact {
+                        self.leave_building();
+                    }
+                    return;
+                }
+            }
+            Zone::Strip if !car_close => {
+                let near = self
+                    .world
+                    .doors
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| (i, d.pos.dist(pp)))
+                    .filter(|(_, d)| *d < DOOR_RANGE)
+                    .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+                if let Some((di, _)) = near {
+                    let tag = if self.cleared[di] { "  (cleared)" } else { "" };
+                    self.prompt = Some(format!("E: Enter {}{}", self.world.doors[di].name, tag));
+                    if input.interact {
+                        self.enter_building(di);
+                    }
+                    return;
+                }
+            }
+            Zone::Strip => {}
+        }
         if ufo_d < ENTER_RANGE + 0.8 && best.map_or(true, |(_, bd)| ufo_d < bd) {
             self.prompt = Some("E: Board the UFO and fly".to_owned());
             if input.interact {
@@ -566,9 +795,104 @@ impl Game {
         }
     }
 
+    // ------------------------------------------------------- buildings ---
+
+    /// Zombies still standing inside the current building.
+    pub fn zombies_inside(&self) -> usize {
+        self.zombies.iter().filter(|z| z.pos.x > interior::INSIDE_X && z.state == ZState::Walking).count()
+    }
+
+    /// Go through door `di`: build its interior, move you in, spawn its zombies.
+    pub fn enter_building(&mut self, di: usize) {
+        if self.zone != Zone::Strip {
+            return;
+        }
+        let theme = self.world.doors[di].theme;
+        let built = interior::build(theme);
+        self.base_statics = self.world.statics.len();
+        self.world.statics.extend(built.solids.iter().copied());
+        let it = built.interior;
+        self.zone = Zone::Inside(di);
+        self.zombies.retain(|z| z.pos.x < interior::INSIDE_X);
+        self.bolts.clear();
+        self.pickups.clear();
+        self.tracers.clear();
+        self.player.pos = it.entry_spot();
+        self.player.yaw = 0.0;
+        self.player.pitch = 0.0;
+        self.player.vel = Vec2::ZERO;
+        self.player.ground_y = 0.0;
+        self.bring_crew(it.entry_spot());
+        if !self.cleared[di] {
+            let x_min = -it.half.x + 14.0;
+            for _ in 0..theme.zombies() {
+                let mut pos = it.centre + Vec2::new(rand_range(x_min, it.half.x - 4.0), rand_range(-it.half.y + 3.0, it.half.y - 3.0));
+                crate::collision::resolve_circle(&mut pos, 0.8, &self.world.statics[self.base_statics..]);
+                self.zombies.push(Zombie::new(pos, 60.0));
+            }
+            self.say(&format!("{}. Clear every zombie to crack the vault!", self.world.doors[di].name), 5.0);
+        } else {
+            self.say(&format!("{} (already cleared). E at the exit to leave.", self.world.doors[di].name), 4.0);
+        }
+        self.interior = Some(it);
+        self.zone_fade = 1.0;
+        self.play(Sfx::Board, 0.6);
+    }
+
+    /// Back out onto the sidewalk, facing the road.
+    pub fn leave_building(&mut self) {
+        let Zone::Inside(di) = self.zone else { return };
+        self.world.statics.truncate(self.base_statics);
+        self.interior = None;
+        self.zone = Zone::Strip;
+        self.zombies.retain(|z| z.pos.x < interior::INSIDE_X);
+        self.bolts.clear();
+        self.tracers.clear();
+        let d = &self.world.doors[di];
+        let mut pos = d.pos + d.front * 2.4;
+        let yaw = d.front.y.atan2(d.front.x);
+        let obstacles = self.obstacles(None);
+        crate::collision::resolve_circle(&mut pos, player::RADIUS, &obstacles);
+        self.player.pos = pos;
+        self.player.yaw = yaw;
+        self.player.pitch = 0.0;
+        self.player.vel = Vec2::ZERO;
+        self.bring_crew(pos);
+        self.zone_fade = 1.0;
+        self.play(Sfx::Board, 0.6);
+    }
+
+    /// Teleport your recruited crew next to you (the walk across the map would be silly).
+    fn bring_crew(&mut self, at: Vec2) {
+        let mut k = 0.0f32;
+        for a in self.allies.iter_mut().filter(|a| a.recruited) {
+            a.pos = at + Vec2::from_yaw(k * 1.1) * 1.6;
+            a.vel = Vec2::ZERO;
+            k += 1.0;
+        }
+    }
+
+    /// Last zombie down inside a building: the vault opens, once.
+    fn check_building_cleared(&mut self) {
+        let Zone::Inside(di) = self.zone else { return };
+        if self.cleared[di] || self.zombies_inside() > 0 {
+            return;
+        }
+        self.cleared[di] = true;
+        self.score += VAULT_POINTS;
+        self.player.health = (self.player.health + 1).min(player::MAX_HEALTH);
+        self.laser_charge = 1.0;
+        self.missiles = (self.missiles + 3.0).min(MAX_MISSILES);
+        self.ufo_shield = 1.0;
+        self.play(Sfx::Pickup, 0.9);
+        self.play(Sfx::Combo, 0.6);
+        self.say(&format!("VAULT CRACKED! +{VAULT_POINTS} points, a heart, full lasers and missiles."), 5.0);
+    }
+
     // ------------------------------------------------------------ flying ---
 
     fn enter_ufo(&mut self) {
+        self.play(Sfx::Board, 0.7);
         self.flying = true;
         self.ufo.yaw = self.player.yaw;
         self.ufo.pitch = self.player.pitch.clamp(-0.8, 0.8);
@@ -607,15 +931,54 @@ impl Game {
         self.player.vel = Vec2::ZERO;
         self.player.yaw = self.ufo.yaw;
 
-        if input.shoot && self.ufo.shoot_cd <= 0.0 {
-            self.ufo.shoot_cd = ufo::SHOT_COOLDOWN;
+        // Weapon select: 1 / 2 / 3 or the mouse wheel.
+        let mut pick = self.weapon.index();
+        if input.weapon != 0 {
+            pick = (input.weapon as usize - 1).min(2);
+        }
+        if input.weapon_step != 0 {
+            pick = (pick as i32 + input.weapon_step as i32).rem_euclid(3) as usize;
+        }
+        if pick != self.weapon.index() {
+            self.weapon = Weapon::ALL[pick];
+            self.play(Sfx::Switch, 0.5);
+        }
+
+        if (input.shoot || input.fire_held) && self.ufo.shoot_cd <= 0.0 {
             let dir = self.ufo.aim_dir();
             let c = self.ufo.centre();
+            let origin = c + Vec3::new(0.0, 0.2, 0.0);
             // Twin cannons: alternate left / right of the cockpit.
             let side = if (self.anim_time * 6.0) as i32 % 2 == 0 { 1.0 } else { -1.0 };
             let muzzle = c + Vec3::from_xz(self.ufo.right() * (0.9 * side), -0.3) + dir * 2.2;
-            let origin = c + Vec3::new(0.0, 0.2, 0.0);
-            self.shoot(origin, dir, muzzle, &boxes, true);
+            match self.weapon {
+                Weapon::Cannons => {
+                    self.ufo.shoot_cd = ufo::SHOT_COOLDOWN;
+                    self.play(Sfx::Cannon, 0.5);
+                    self.shoot(origin, dir, muzzle, &boxes, true, 1.0, SHOT_RANGE);
+                }
+                Weapon::Spread => {
+                    self.ufo.shoot_cd = SPREAD_COOLDOWN;
+                    self.play(Sfx::Spread, 0.7);
+                    self.shake = self.shake.max(0.2);
+                    for (dyaw, dpitch) in [(0.0f32, 0.0f32), (0.07, 0.0), (-0.07, 0.0), (0.0, 0.055), (0.0, -0.055)] {
+                        let d = crate::player::Player::look_dir(self.ufo.yaw + dyaw, (self.ufo.pitch + dpitch).clamp(-1.4, 1.4));
+                        self.shoot(origin, d, muzzle, &boxes, true, 1.0, SPREAD_RANGE);
+                    }
+                }
+                Weapon::Missiles => {
+                    if self.missiles >= 1.0 {
+                        self.missiles -= 1.0;
+                        self.ufo.shoot_cd = MISSILE_COOLDOWN;
+                        self.play(Sfx::Missile, 0.8);
+                        self.rockets.push(Rocket { pos: muzzle, vel: dir * MISSILE_SPEED + self.ufo.vel * 0.5, ttl: 4.5 });
+                    } else {
+                        self.ufo.shoot_cd = 0.4;
+                        self.play(Sfx::Switch, 0.5);
+                        self.say("OUT OF MISSILES (they recharge, or pick up AMMO)", 1.5);
+                    }
+                }
+            }
         }
 
         if input.exit_car {
@@ -629,9 +992,10 @@ impl Game {
             self.say("Too high to get out. Hold C to land first.", 2.0);
         }
         // WIN: fly through the finish arch. Going over it or round it carries on into the open sky.
-        if self.ufo.pos.x >= world::FINISH_X && self.ufo.pos.x < world::FINISH_X + 30.0 && self.ufo.pos.y.abs() <= 16.0 && self.ufo.y <= 20.0 {
+        if self.ufo.pos.x >= world::finish_x() && self.ufo.pos.x < world::finish_x() + 30.0 && self.ufo.pos.y.abs() <= 16.0 && self.ufo.y <= 20.0 {
             self.final_time = self.run_time;
             self.mode = Mode::Won;
+            self.finish_run();
         }
     }
 
@@ -644,6 +1008,231 @@ impl Game {
         let obstacles = self.obstacles(None);
         crate::collision::resolve_circle(&mut self.player.pos, player::RADIUS, &obstacles);
         self.say("Landed. E next to the UFO to fly again.", 3.0);
+    }
+
+    // ------------------------------------------------- combat helpers ---
+
+    /// Queue a sound effect (the loop plays them after the tick). Same effect
+    /// twice in a frame keeps the louder one.
+    fn play(&mut self, s: Sfx, vol: f32) {
+        match self.sfx.iter_mut().find(|e| e.0 == s) {
+            Some(e) => e.1 = e.1.max(vol),
+            None => self.sfx.push((s, vol)),
+        }
+    }
+
+    /// A sound that happened somewhere in the world: quieter when far away.
+    fn sfx_at(&mut self, s: Sfx, pos: Vec3, vol: f32) {
+        let ear = Vec3::from_xz(self.player.pos, if self.flying { self.ufo.y } else { 1.5 });
+        let d = (pos - ear).len();
+        self.play(s, vol * (1.0 - d / 260.0).clamp(0.12, 1.0));
+    }
+
+    fn zombie_down(&mut self) {
+        self.kills += 1;
+        self.score += 10;
+        self.play(Sfx::Zombie, 0.5);
+    }
+
+    /// A shot that did not kill: tick the hit marker, or destroy it at 0 hp.
+    fn damage_saucer(&mut self, i: usize, dmg: f32) {
+        self.saucers[i].hp -= dmg;
+        if self.saucers[i].hp <= 0.0 {
+            self.destroy_saucer(i);
+        } else {
+            self.hit_marker = 0.15;
+            self.hit_kill = false;
+            let c = self.saucers[i].centre();
+            self.play(Sfx::Hit, 0.6);
+            self.popups.push(Popup { pos: c + Vec3::new(0.0, 2.5, 0.0), text: "TING!", ttl: 0.5 });
+        }
+    }
+
+    /// Bolt or crash against your UFO: the shield soaks it, then hearts go.
+    fn hurt_ufo(&mut self, dmg: f32) {
+        self.shield_cd = SHIELD_DELAY;
+        self.shield_flash = 0.35;
+        if self.ufo_shield > 0.0 {
+            self.ufo_shield -= dmg;
+            self.shake = self.shake.max(0.25);
+            if self.ufo_shield <= 0.0 {
+                self.ufo_shield = 0.0;
+                self.play(Sfx::ShieldDown, 0.9);
+                self.say("SHIELD DOWN!", 2.0);
+            } else {
+                self.play(Sfx::ShieldHit, 0.7);
+            }
+        } else if self.player.hurt_timer <= 0.0 {
+            self.player.health -= 1;
+            self.player.hurt_timer = 1.2;
+            self.player.damage_flash = 0.6;
+            self.shake = self.shake.max(0.7);
+            self.hitstop = 0.08;
+            self.play(Sfx::Hurt, 1.0);
+        }
+    }
+
+    fn drop_pickup(&mut self, at: Vec3, kind: Kind) {
+        let hurt = self.player.health < player::MAX_HEALTH || self.ufo_shield < 0.5;
+        let r = rand_range(0.0, 1.0);
+        let repair = if kind == Kind::Heavy { 0.5 } else if hurt { 0.3 } else { 0.06 };
+        let pk = if r < repair {
+            Some(PickupKind::Repair)
+        } else if r < repair + if kind == Kind::Heavy { 0.5 } else { 0.14 } {
+            Some(PickupKind::Ammo)
+        } else {
+            None
+        };
+        if let Some(kind) = pk {
+            self.pickups.push(Pickup { pos: at, kind, ttl: 18.0 });
+        }
+    }
+
+    fn update_pickups(&mut self, dt: f32) {
+        let c = self.ufo.centre();
+        let flying = self.flying;
+        let mut got = Vec::new();
+        self.pickups.retain_mut(|p| {
+            p.ttl -= dt;
+            if flying && (p.pos - c).len() < ufo::RADIUS + 2.5 {
+                got.push((p.kind, p.pos));
+                return false;
+            }
+            p.ttl > 0.0
+        });
+        for (kind, pos) in got {
+            self.play(Sfx::Pickup, 0.8);
+            match kind {
+                PickupKind::Repair => {
+                    self.player.health = (self.player.health + 1).min(player::MAX_HEALTH);
+                    self.ufo_shield = 1.0;
+                    self.popups.push(Popup { pos, text: "REPAIRED!", ttl: 1.0 });
+                }
+                PickupKind::Ammo => {
+                    self.missiles = (self.missiles + 3.0).min(MAX_MISSILES);
+                    self.popups.push(Popup { pos, text: "MISSILES +3", ttl: 1.0 });
+                }
+            }
+        }
+    }
+
+    /// Raiders shoot at your UFO (only out in the open sky).
+    fn update_raider_fire(&mut self, dt: f32) {
+        if !(self.flying && self.open_sky) {
+            return;
+        }
+        let target = self.ufo.centre();
+        let tv = self.ufo.vel;
+        let mut shots: Vec<(Vec3, Kind)> = Vec::new();
+        for u in self.saucers.iter_mut().filter(|u| u.free && u.alive) {
+            u.fire_cd -= dt;
+            if u.fire_cd > 0.0 {
+                continue;
+            }
+            let d = (target - u.centre()).len();
+            let range = if u.kind == Kind::Hunter { 75.0 } else { 115.0 };
+            if d > 14.0 && d < range {
+                shots.push((u.centre(), u.kind));
+                u.fire_cd = match u.kind {
+                    Kind::Drone => rand_range(2.6, 4.2),
+                    Kind::Hunter => rand_range(1.3, 2.0),
+                    Kind::Heavy => rand_range(3.8, 5.0),
+                };
+            } else {
+                u.fire_cd = 0.5;
+            }
+        }
+        for (from, kind) in shots {
+            let d = (target - from).len();
+            // Aim a little ahead of you, but never perfectly.
+            let jitter = Vec3::new(rand_range(-1.0, 1.0), rand_range(-1.0, 1.0), rand_range(-1.0, 1.0)) * (d * 0.03);
+            let aim = target + tv * (d / BOLT_SPEED * 0.6) + jitter;
+            let dir = (aim - from).norm();
+            let spread: &[f32] = if kind == Kind::Heavy { &[-0.13, 0.0, 0.13] } else { &[0.0] };
+            for a in spread {
+                let (s, c) = a.sin_cos();
+                let dv = Vec3::new(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c);
+                let dmg = if kind == Kind::Heavy { 0.3 } else { 0.2 };
+                self.bolts.push(Bolt { pos: from + dv * 3.0, vel: dv * BOLT_SPEED, ttl: 4.0, dmg });
+            }
+            self.sfx_at(Sfx::RaiderFire, from, 0.5);
+        }
+    }
+
+    fn update_bolts(&mut self, dt: f32) {
+        let c = self.ufo.centre();
+        let flying = self.flying;
+        let mut hits = Vec::new();
+        self.bolts.retain_mut(|b| {
+            b.ttl -= dt;
+            b.pos = b.pos + b.vel * dt;
+            if flying && (b.pos - c).len() < ufo::RADIUS + 0.7 {
+                hits.push(b.dmg);
+                return false;
+            }
+            b.ttl > 0.0 && b.pos.y > 0.0
+        });
+        for d in hits {
+            self.hurt_ufo(d);
+        }
+    }
+
+    /// Homing missiles: steer toward the nearest saucer in front, blow up on contact.
+    fn update_rockets(&mut self, dt: f32) {
+        let mut i = 0;
+        while i < self.rockets.len() {
+            let mut r = self.rockets[i];
+            r.ttl -= dt;
+            let fwd = r.vel.norm();
+            let mut best: Option<(f32, Vec3)> = None;
+            for u in self.saucers.iter().filter(|u| u.alive) {
+                let d = u.centre() - r.pos;
+                let dist = d.len();
+                if dist < 130.0 && d.dot(fwd) / dist.max(1e-3) > 0.35 && best.map_or(true, |b| dist < b.0) {
+                    best = Some((dist, u.centre()));
+                }
+            }
+            if let Some((_, tc)) = best {
+                let want = (tc - r.pos).norm() * MISSILE_SPEED;
+                r.vel = r.vel + (want - r.vel) * (4.0 * dt).min(1.0);
+            }
+            r.pos = r.pos + r.vel * dt;
+            let touch = self.saucers.iter().any(|u| u.alive && (u.centre() - r.pos).len() < ufo::RADIUS + 1.0);
+            if touch || r.ttl <= 0.0 || r.pos.y < 0.0 {
+                self.rockets.swap_remove(i);
+                self.explode(r.pos);
+            } else {
+                self.rockets[i] = r;
+                i += 1;
+            }
+        }
+    }
+
+    /// Missile blast: 3 damage to every saucer within `MISSILE_BLAST`.
+    fn explode(&mut self, at: Vec3) {
+        self.booms.push(Boom { pos: at, ttl: BOOM_TTL, size: 2.4 });
+        self.sfx_at(Sfx::Boom, at, 0.8);
+        self.shake = self.shake.max(0.3);
+        let hit: Vec<usize> = (0..self.saucers.len())
+            .filter(|&i| self.saucers[i].alive && (self.saucers[i].centre() - at).len() < MISSILE_BLAST)
+            .collect();
+        for i in hit {
+            self.damage_saucer(i, 3.0);
+        }
+    }
+
+    /// End of a run (win, lose or quit): update and write the save file once.
+    fn finish_run(&mut self) {
+        if self.run_saved {
+            return;
+        }
+        self.run_saved = true;
+        self.new_best = self.score > self.save.high_score;
+        self.save.high_score = self.save.high_score.max(self.score);
+        self.save.best_combo = self.save.best_combo.max(self.best_combo);
+        self.save.total_saucers += self.saucers_down;
+        self.save.runs += 1;
+        save::store(&self.save);
     }
 
     /// Beyond the map edge there is an endless supply of raider saucers: keep a
@@ -684,7 +1273,15 @@ impl Game {
             let r = rand_range(RAIDER_SPAWN_MIN, RAIDER_SPAWN_MAX);
             let pos = anchor + Vec2::new(a.cos() * r, a.sin() * r);
             let y = (self.ufo.y + rand_range(-25.0, 25.0)).clamp(8.0, ufo::MAX_ALT - 6.0);
-            let u = Ufo::raider(pos, y, palette[self.sky_kills as usize % palette.len()]);
+            let r = rand_range(0.0, 1.0);
+            let (kind, color) = if self.sky_kills >= 12 && r < 0.15 {
+                (Kind::Heavy, Color::rgb(0.7, 0.2, 1.0))
+            } else if self.sky_kills >= 4 && r < 0.45 {
+                (Kind::Hunter, Color::rgb(1.0, 0.3, 0.1))
+            } else {
+                (Kind::Drone, palette[self.sky_kills as usize % palette.len()])
+            };
+            let u = Ufo::raider(kind, pos, y, color);
             if world::off_map(pos) && self.saucers.iter().all(|o| (o.centre() - u.centre()).len() > 16.0) {
                 self.saucers.push(u);
                 return;
@@ -766,9 +1363,10 @@ impl Game {
             return;
         }
         // WIN: cross the finish arch in any car.
-        if self.cars[ci].pos.x >= world::FINISH_X {
+        if self.cars[ci].pos.x >= world::finish_x() {
             self.final_time = self.run_time;
             self.mode = Mode::Won;
+            self.finish_run();
         }
     }
 
@@ -829,7 +1427,7 @@ impl Game {
             let zp = self.zombies[i].pos;
             let away = (zp - centre).norm();
             self.zombies[i].kill(away * 9.0);
-            self.kills += 1;
+            self.zombie_down();
             self.lasers.push(Laser { from: origin, to: Vec3::from_xz(zp, 1.2) });
             if n < 6 {
                 self.popups.push(Popup { pos: Vec3::from_xz(zp, 2.3), text: "ZAP!", ttl: 0.9 });
@@ -839,6 +1437,7 @@ impl Game {
         self.laser_burst = LASER_TTL;
         self.laser_origin = origin;
         self.laser_flash = 0.35;
+        self.play(Sfx::Laser, 0.9);
         self.shake = self.shake.max(0.7);
         let plural = if hits.len() == 1 { "zombie" } else { "zombies" };
         self.say(&format!("CLOWN LASERS! {} {} vaporised", hits.len(), plural), 2.5);
@@ -944,7 +1543,7 @@ impl Game {
                 let away = Vec2::new(dir.x, dir.z).norm();
                 let zp = self.zombies[zi].pos;
                 self.zombies[zi].kill(away * 6.0);
-                self.kills += 1;
+                self.zombie_down();
                 self.laser_charge = (self.laser_charge + LASER_PER_KILL).min(1.0);
                 if rand_chance(0.5) {
                     self.popups.push(Popup { pos: Vec3::from_xz(zp, 2.2), text: "HONK!", ttl: 0.9 });
@@ -975,7 +1574,7 @@ impl Game {
                     let push = fwd * self.cars[ci].speed * 0.5 + side * 4.0;
                     let pos = z.pos;
                     self.zombies[zi].kill(push);
-                    self.kills += 1;
+                    self.zombie_down();
                     self.laser_charge = (self.laser_charge + LASER_PER_KILL).min(1.0);
                     self.cars[ci].speed *= 0.72;
                     self.popups.push(Popup { pos: Vec3::from_xz(pos, 2.2), text: "SPLAT!", ttl: 0.9 });
@@ -1167,7 +1766,7 @@ mod tests {
             let strip = g.zombies.iter().filter(|z| z.pos.x > world::STRIP_START).count();
             assert!(strip >= 40, "strip zombies: {strip}");
             // Spread along the whole road, not bunched at the start.
-            let far = g.zombies.iter().filter(|z| z.pos.x > world::FINISH_X - 300.0).count();
+            let far = g.zombies.iter().filter(|z| z.pos.x > world::finish_x() - 300.0).count();
             assert!(far >= 3, "zombies near the finish: {far}");
         }
     }
@@ -1205,7 +1804,7 @@ mod tests {
         g.cars.push(Car::new(Vec2::new(0.0, 3.0), 0.0, Color::rgb(1.0, 0.0, 0.0)));
         press_interact(&mut g);
         assert_eq!(g.drive, Some(0), "empty car, no zombies needed");
-        g.cars[0].pos = Vec2::new(world::FINISH_X - 6.0, 0.0);
+        g.cars[0].pos = Vec2::new(world::finish_x() - 6.0, 0.0);
         g.cars[0].yaw = 0.0;
         g.cars[0].speed = 15.0;
         for _ in 0..120 {
@@ -1321,7 +1920,7 @@ mod tests {
         let mut max_z = 0.0f32;
         let mut max_slope = 0.0f32;
         let mut x = world::STRIP_START;
-        while x < world::FINISH_X {
+        while x < world::finish_x() {
             max_z = max_z.max(world::road_z(x).abs());
             max_slope = max_slope.max(world::road_yaw(x).abs());
             x += 0.5;
@@ -1330,7 +1929,7 @@ mod tests {
         assert!(max_slope < 0.6, "bends must stay drivable, max heading {max_slope}");
         // The lot exit, the finish and every ramp run are dead straight.
         assert_eq!(world::road_z(world::STRIP_START + 10.0), 0.0);
-        assert_eq!(world::road_z(world::FINISH_X), 0.0);
+        assert_eq!(world::road_z(world::finish_x()), 0.0);
         for r in &g_ramps() {
             assert_eq!(world::road_z(r.x0), 0.0);
             assert_eq!(world::road_z(r.x0 + 70.0), 0.0);
@@ -1742,7 +2341,7 @@ mod tests {
     #[test]
     fn flying_over_the_finish_arch_carries_on_but_through_it_wins() {
         let mut g = arena();
-        g.ufo.pos = Vec2::new(world::FINISH_X - 2.0, 0.0);
+        g.ufo.pos = Vec2::new(world::finish_x() - 2.0, 0.0);
         fly(&mut g);
         g.ufo.y = 40.0;
         g.ufo.vel = Vec3::new(20.0, 0.0, 0.0);
@@ -1751,12 +2350,406 @@ mod tests {
         }
         assert_eq!(g.mode, Mode::Playing, "over the arch is not a win");
         let mut g = arena();
-        g.ufo.pos = Vec2::new(world::FINISH_X - 2.0, 0.0);
+        g.ufo.pos = Vec2::new(world::finish_x() - 2.0, 0.0);
         fly(&mut g);
         g.ufo.y = 8.0;
         for _ in 0..120 {
             tick(&mut g, &Input { forward: true, ..Default::default() });
         }
         assert_eq!(g.mode, Mode::Won);
+    }
+
+    // ------------------------------------------- weapons, raiders, shield ---
+
+    fn sky_arena() -> Game {
+        let mut g = arena();
+        g.ufo.pos = Vec2::new(0.0, world::OPEN_SKY_MARGIN + 150.0);
+        fly(&mut g);
+        g.ufo.y = 30.0;
+        // Boarding ticked once: drop any raider that spawned, and stop more, so tests place their own.
+        g.saucers.clear();
+        g.sky_spawn_cd = 1.0e9;
+        g
+    }
+
+    fn raider_at(g: &mut Game, kind: Kind, ahead: f32) {
+        let mut s = Ufo::raider(kind, Vec2::new(g.ufo.pos.x + ahead, g.ufo.pos.y), g.ufo.y, Color::rgb(1.0, 0.3, 0.2));
+        s.fire_cd = 999.0;
+        g.saucers.push(s);
+    }
+
+    fn fire(g: &mut Game) {
+        g.ufo.shoot_cd = 0.0;
+        tick(g, &Input { shoot: true, ..Default::default() });
+    }
+
+    #[test]
+    fn weapons_switch_with_keys_and_wheel_and_cannons_queue_a_sound() {
+        let mut g = sky_arena();
+        assert_eq!(g.weapon, Weapon::Cannons);
+        tick(&mut g, &Input { weapon: 3, ..Default::default() });
+        assert_eq!(g.weapon, Weapon::Missiles);
+        tick(&mut g, &Input { weapon_step: 1, ..Default::default() });
+        assert_eq!(g.weapon, Weapon::Cannons, "wheel wraps around");
+        tick(&mut g, &Input { weapon_step: -1, ..Default::default() });
+        assert_eq!(g.weapon, Weapon::Missiles);
+        tick(&mut g, &Input { weapon: 1, ..Default::default() });
+        g.sfx.clear();
+        raider_at(&mut g, Kind::Drone, 200.0);
+        fire(&mut g);
+        assert!(g.sfx.iter().any(|e| e.0 == Sfx::Cannon));
+    }
+
+    #[test]
+    fn tough_raiders_take_several_hits_and_show_a_hit_marker() {
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Hunter, 30.0);
+        g.ufo.yaw = 0.0;
+        g.ufo.pitch = 0.0;
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 0, "hunter has 2 hp");
+        assert!(g.hit_marker > 0.0 && !g.hit_kill);
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 1);
+        assert!(g.hit_kill);
+        assert!(g.score >= RAIDER_POINTS * 2, "hunters are worth double: {}", g.score);
+    }
+
+    #[test]
+    fn spread_shreds_a_close_heavy_but_cannot_reach_far() {
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Heavy, 20.0);
+        g.ufo.yaw = 0.0;
+        g.ufo.pitch = 0.0;
+        tick(&mut g, &Input { weapon: 2, ..Default::default() });
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 1, "all five pellets hit a heavy at 20 m, which is exactly its 5 hp");
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Drone, 90.0);
+        g.ufo.yaw = 0.0;
+        tick(&mut g, &Input { weapon: 2, ..Default::default() });
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 0, "out of spread range");
+    }
+
+    #[test]
+    fn missiles_home_in_blast_neighbours_and_run_out_of_ammo() {
+        let mut g = sky_arena();
+        g.ufo.yaw = 0.0;
+        g.ufo.pitch = 0.0;
+        raider_at(&mut g, Kind::Drone, 70.0);
+        // A neighbour 5 m from the first and well off the line of fire: caught by the blast only.
+        let mut n = Ufo::raider(Kind::Drone, Vec2::new(g.ufo.pos.x + 70.0, g.ufo.pos.y + 5.0), g.ufo.y, Color::rgb(0.2, 1.0, 0.3));
+        n.fire_cd = 999.0;
+        g.saucers.push(n);
+        tick(&mut g, &Input { weapon: 3, ..Default::default() });
+        let before = g.missiles;
+        fire(&mut g);
+        assert_eq!(g.rockets.len(), 1);
+        assert!(g.missiles < before);
+        for _ in 0..(4 * 60) {
+            // Saucers don't move in this test (fire_cd is huge, but they wander): pin them.
+            for s in &mut g.saucers {
+                s.vel = Vec3::ZERO;
+                s.pos = Vec2::new(s.pos.x, s.pos.y);
+            }
+            tick(&mut g, &Input::default());
+            if g.rockets.is_empty() {
+                break;
+            }
+        }
+        assert!(g.rockets.is_empty(), "the missile found something to hit");
+        assert!(g.saucers_down >= 1, "downed {}", g.saucers_down);
+        g.missiles = 0.0;
+        fire(&mut g);
+        assert!(g.rockets.is_empty(), "no ammo, no missile");
+    }
+
+    #[test]
+    fn raiders_shoot_bolts_that_drain_the_shield_then_hearts() {
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Drone, 60.0);
+        g.saucers[0].fire_cd = 0.0;
+        for _ in 0..3 {
+            tick(&mut g, &Input::default());
+        }
+        assert!(!g.bolts.is_empty(), "the raider fired");
+        // Run bolts into the UFO until the shield is gone.
+        let hearts = g.player.health;
+        for _ in 0..4 {
+            g.hurt_ufo(0.3);
+        }
+        assert_eq!(g.ufo_shield, 0.0);
+        assert_eq!(g.player.health, hearts, "the shield soaked it all");
+        g.hurt_ufo(0.3);
+        assert_eq!(g.player.health, hearts - 1, "shield down: hearts take it");
+        g.player.hurt_timer = 0.0;
+        g.hurt_ufo(0.3);
+        g.player.hurt_timer = 0.0;
+        g.hurt_ufo(0.3);
+        for _ in 0..10 {
+            tick(&mut g, &Input::default()); // (a short hit-stop first)
+        }
+        assert_eq!(g.mode, Mode::GameOver);
+    }
+
+    #[test]
+    fn a_bolt_flying_at_you_actually_hits() {
+        let mut g = sky_arena();
+        let c = g.ufo.centre();
+        g.bolts.push(Bolt { pos: c + Vec3::new(20.0, 0.0, 0.0), vel: Vec3::new(-34.0, 0.0, 0.0), ttl: 4.0, dmg: 0.4 });
+        for _ in 0..60 {
+            tick(&mut g, &Input::default());
+        }
+        assert!(g.bolts.is_empty());
+        assert!(g.ufo_shield < 0.7, "shield {}", g.ufo_shield);
+    }
+
+    #[test]
+    fn shield_recharges_after_a_quiet_spell_and_pickups_repair() {
+        let mut g = sky_arena();
+        g.hurt_ufo(0.5);
+        assert!((g.ufo_shield - 0.5).abs() < 1e-3);
+        for _ in 0..(6 * 60) {
+            tick(&mut g, &Input::default());
+        }
+        assert!(g.ufo_shield > 0.6, "recharged to {}", g.ufo_shield);
+        g.player.health = 1;
+        g.ufo_shield = 0.1;
+        g.pickups.push(Pickup { pos: g.ufo.centre(), kind: PickupKind::Repair, ttl: 10.0 });
+        g.pickups.push(Pickup { pos: g.ufo.centre(), kind: PickupKind::Ammo, ttl: 10.0 });
+        g.missiles = 0.0;
+        tick(&mut g, &Input::default());
+        assert_eq!((g.player.health, g.ufo_shield), (2, 1.0));
+        assert!(g.missiles >= 3.0);
+        assert!(g.pickups.is_empty());
+    }
+
+    #[test]
+    fn a_big_kill_freezes_the_game_for_a_blink() {
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Heavy, 30.0);
+        g.saucers[0].hp = 1.0;
+        g.ufo.yaw = 0.0;
+        g.ufo.pitch = 0.0;
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 1);
+        let t = g.run_time;
+        tick(&mut g, &Input::default());
+        assert_eq!(g.run_time, t, "hit-stop holds the clock");
+        for _ in 0..10 {
+            tick(&mut g, &Input::default());
+        }
+        assert!(g.run_time > t);
+    }
+
+    #[test]
+    fn finishing_a_run_records_a_new_best_once() {
+        let mut g = arena();
+        g.save.high_score = 50;
+        g.score = 120;
+        g.best_combo = 3;
+        g.saucers_down = 4;
+        g.finish_run();
+        assert!(g.new_best);
+        assert_eq!((g.save.high_score, g.save.best_combo, g.save.total_saucers, g.save.runs), (120, 3, 4, 1));
+        g.score = 10;
+        g.finish_run();
+        assert_eq!(g.save.runs, 1, "only counted once");
+    }
+
+    // --------------------------------------------------------- buildings ---
+
+    #[test]
+    fn the_strip_has_doors_on_the_sidewalk_in_all_three_themes() {
+        let g = Game::new();
+        let doors = &g.world.doors;
+        assert!(doors.len() >= 6, "doors: {}", doors.len());
+        for d in doors {
+            // True distance to the road's centre line (on a bend the same-x point is further).
+            let lateral = (-40..=40).map(|k| (d.pos - world::road_point(d.pos.x + k as f32, 0.0)).len()).fold(f32::MAX, f32::min);
+            assert!(lateral > 16.0 && lateral < 19.0, "door should sit on the sidewalk, lateral {lateral}");
+            assert!(d.building < g.world.buildings.len());
+            assert!(d.pos.x > world::STRIP_START && d.pos.x < world::finish_x());
+        }
+        for t in interior::Theme::ALL {
+            assert!(doors.iter().any(|d| d.theme == t), "no {t:?} door");
+        }
+        for w in doors.windows(2) {
+            assert!(w[0].pos.dist(w[1].pos) > 30.0, "doors too close together");
+        }
+        assert_eq!(g.cleared.len(), doors.len());
+    }
+
+    fn at_door(g: &mut Game, di: usize) {
+        let d = &g.world.doors[di];
+        g.player.pos = d.pos + d.front * 2.0;
+    }
+
+    #[test]
+    fn e_at_a_door_goes_inside_and_e_at_the_exit_comes_back() {
+        let mut g = arena();
+        let statics = g.world.statics.len();
+        at_door(&mut g, 0);
+        tick(&mut g, &Input::default());
+        assert!(g.prompt.as_deref().map_or(false, |p| p.contains("Enter")), "prompt: {:?}", g.prompt);
+        press_interact(&mut g);
+        assert_eq!(g.zone, Zone::Inside(0));
+        let it = g.interior.as_ref().unwrap();
+        assert!(g.player.pos.dist(it.entry_spot()) < 1.0);
+        assert!(g.world.statics.len() > statics, "interior boxes added");
+        assert_eq!(g.zombies_inside(), it.theme.zombies());
+        // Zombies never start inside a solid.
+        for z in g.zombies.iter().filter(|z| z.pos.x > interior::INSIDE_X) {
+            assert!(g.world.statics.iter().all(|o| o.push_out(z.pos, 0.3).is_none()), "zombie inside furniture");
+        }
+        // Walk to the exit and leave.
+        g.player.pos = g.interior.as_ref().unwrap().exit_spot() + Vec2::new(1.0, 0.0);
+        g.zombies.clear();
+        tick(&mut g, &Input::default());
+        assert!(g.prompt.as_deref().map_or(false, |p| p.contains("Leave")));
+        press_interact(&mut g);
+        assert_eq!(g.zone, Zone::Strip);
+        assert!(g.interior.is_none());
+        assert_eq!(g.world.statics.len(), statics, "interior boxes removed");
+        let d = &g.world.doors[0];
+        assert!(g.player.pos.dist(d.pos) < 4.0, "back at the door");
+    }
+
+    #[test]
+    fn clearing_a_building_pays_out_once() {
+        let mut g = arena();
+        g.player.health = 2;
+        g.enter_building(1);
+        assert!(g.zombies_inside() > 0);
+        for z in g.zombies.iter_mut() {
+            z.kill(Vec2::ZERO);
+        }
+        tick(&mut g, &Input::default());
+        assert!(g.cleared[1]);
+        assert_eq!((g.score, g.player.health, g.laser_charge), (VAULT_POINTS, 3, 1.0));
+        for _ in 0..10 {
+            tick(&mut g, &Input::default());
+        }
+        assert_eq!(g.score, VAULT_POINTS, "only paid once");
+        // Going back in finds it empty.
+        g.leave_building();
+        g.enter_building(1);
+        assert_eq!(g.zombies_inside(), 0);
+    }
+
+    #[test]
+    fn walls_keep_you_inside_and_the_crew_follows_you_in() {
+        let mut g = arena();
+        let mut a = crate::allies::Ally::new(Vec2::new(-30.0, 0.0), true);
+        a.recruited = true;
+        g.allies.push(a);
+        g.enter_building(2);
+        let it_centre = g.interior.as_ref().unwrap().centre;
+        assert!(g.allies[0].pos.dist(g.player.pos) < 3.0, "crew teleported with you");
+        // Skate hard into the west wall for a few seconds.
+        g.player.yaw = std::f32::consts::PI;
+        for _ in 0..(4 * 60) {
+            tick(&mut g, &Input { forward: true, ..Default::default() });
+        }
+        let half = g.interior.as_ref().unwrap().half;
+        assert!(g.player.pos.x > it_centre.x - half.x - 0.5, "stayed inside, x {}", g.player.pos.x);
+    }
+
+    // ------------------------------------------------------- real map ---
+
+    /// A made-up "real" map: a 3 km road that swings 30 m, with big named buildings at
+    /// various setbacks on both sides. Stands in for data from OpenStreetMap.
+    fn synthetic_map() -> &'static citymap::CityMap {
+        use citymap::{CityMap, MapBuilding};
+        let n = 400;
+        let road: Vec<f32> = (0..n).map(|k| 30.0 * (k as f32 * citymap::STEP / 900.0).sin()).collect();
+        let mut buildings = Vec::new();
+        let mut x = 150.0f32;
+        let mut i = 0;
+        while x < 3000.0 {
+            for side in [-1.0f32, 1.0] {
+                let (w, d) = (60.0 + (i % 3) as f32 * 20.0, 50.0 + (i % 4) as f32 * 15.0);
+                let setback = 40.0 + (i % 5) as f32 * 25.0;
+                let rz = 30.0 * ((x - world::STRIP_START) / 900.0).sin();
+                buildings.push(MapBuilding {
+                    cx: x,
+                    cz: rz + side * (setback + d * 0.5),
+                    w,
+                    d,
+                    yaw: 0.3 * (i % 3) as f32, // not aligned with the road
+                    h: 40.0,
+                    name: if i % 2 == 0 { Some("TEST RESORT") } else { None },
+                });
+                i += 1;
+            }
+            x += 70.0;
+        }
+        Box::leak(Box::new(CityMap { title: "TEST", len: 3000.0, road, buildings }))
+    }
+
+    #[test]
+    fn a_real_map_drives_the_road_buildings_doors_and_ramps() {
+        let m = synthetic_map();
+        let g = Game::new_on(Some(m));
+        assert_eq!(g.map, MapKind::Vegas);
+        assert_eq!(world::finish_x(), world::STRIP_START + 3000.0);
+        for x in [100.0, 700.0, 1500.0, 2500.0] {
+            assert!((world::road_z(x) - m.road_z(x)).abs() < 1e-4, "road follows the map at {x}");
+        }
+        assert!(g.world.buildings.len() >= m.buildings.len() + 3, "every map building is placed, plus the lot's backdrop");
+        // Every facade looks toward the road.
+        for b in g.world.buildings.iter().filter(|b| b.pos.x > 100.0) {
+            let to_road = Vec2::new(0.0, world::road_z(b.pos.x) - b.pos.y).norm();
+            assert!(b.front.x * to_road.x + b.front.y * to_road.y > 0.6, "facade faces away at {:?}", b.pos);
+        }
+        // Named, big buildings get doors on the sidewalk; names come from the map.
+        assert!(g.world.doors.len() >= 5, "doors {}", g.world.doors.len());
+        for d in &g.world.doors {
+            assert_eq!(d.name, "TEST RESORT");
+            let lateral = (-40..=40).map(|k| (d.pos - world::road_point(d.pos.x + k as f32, 0.0)).len()).fold(f32::MAX, f32::min);
+            assert!(lateral > 16.0 && lateral < 19.0, "lateral {lateral}");
+        }
+        // Ramps sit on the road, wherever it is.
+        assert!(!g.world.ramps.is_empty());
+        for r in &g.world.ramps {
+            assert!((r.z0 - world::road_z(r.x0 + 8.0)).abs() < 1e-3);
+            assert!(g.world.ground_height(Vec2::new(r.x0 + r.len - 1.0, r.z0)) > 1.0, "ramp is solid on the road");
+            assert_eq!(g.world.ground_height(Vec2::new(r.x0 + r.len - 1.0, r.z0 + 20.0)), 0.0);
+        }
+    }
+
+    #[test]
+    fn autopilot_can_drive_a_whole_real_map_to_the_finish() {
+        let m = synthetic_map();
+        let mut g = Game::new_on(Some(m));
+        g.mode = Mode::Playing;
+        g.world.statics.clear();
+        g.zombies.clear();
+        g.cars.clear();
+        g.allies.clear();
+        g.saucers.clear();
+        let start = Vec2::new(world::STRIP_START + 5.0, world::road_z(world::STRIP_START + 5.0));
+        g.cars.push(Car::new(start, world::road_yaw(start.x), Color::rgb(1.0, 0.0, 0.0)));
+        g.drive = Some(0);
+        g.player.pos = start;
+        let ramps = g.world.ramps.len();
+        let (mut flights, mut was_air, mut max_off) = (0, false, 0.0f32);
+        for _ in 0..(60 * 300) {
+            let inp = autopilot(&g.cars[0], g.cars[0].turbo > 0.3);
+            tick(&mut g, &inp);
+            let c = &g.cars[0];
+            max_off = max_off.max((c.pos.y - world::road_z(c.pos.x)).abs());
+            if c.airborne && !was_air {
+                flights += 1;
+            }
+            was_air = c.airborne;
+            if g.mode == Mode::Won {
+                break;
+            }
+        }
+        assert_eq!(g.mode, Mode::Won, "never reached the finish (x={})", g.cars[0].pos.x);
+        assert!(max_off < world::ROAD_HALF, "stayed on the road, max offset {max_off}");
+        assert_eq!(flights, ramps, "one flight per ramp");
     }
 }

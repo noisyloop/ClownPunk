@@ -2,7 +2,7 @@
 //!
 //! Layout (top-down, +X is "down the Strip", +Z is the player's right at yaw 0):
 //!
-//!   x: -45 ........ 20 | 20 ................................ FINISH_X
+//!   x: -45 ........ 20 | 20 ................................ finish_x
 //!        PARKING LOT   |            THE STRIP
 //!
 //! The Strip always makes progress along +X, but its centre line swings left
@@ -15,7 +15,10 @@
 //! ramps and props (lamps, palms, barriers...). Dynamic things live elsewhere.
 //! `World` holds the things that never move: collision boxes, buildings and
 //! props (lamps, palms, barriers...). Dynamic things live in other modules.
+use crate::citymap::{CityMap, MapKind};
 use crate::collision::Obb;
+use crate::interior::Theme;
+use std::cell::{Cell, RefCell};
 use crate::math::{Color, Vec2};
 use crate::platform::{rand_chance, rand_range};
 
@@ -23,7 +26,40 @@ pub const LOT_MIN_X: f32 = -45.0;
 pub const LOT_HALF_Z: f32 = 30.0;
 pub const STRIP_START: f32 = 20.0;
 pub const STRIP_LEN: f32 = 1500.0;
-pub const FINISH_X: f32 = STRIP_START + STRIP_LEN;
+
+/// Default jump-ramp positions on the made-up Strip.
+const DEFAULT_RAMP_STARTS: [f32; 5] = [50.0, 340.0, 640.0, 940.0, 1240.0];
+
+thread_local! {
+    /// The real map in use, if any (None = the made-up neon Strip).
+    static ACTIVE: Cell<Option<&'static CityMap>> = const { Cell::new(None) };
+    static RAMP_STARTS: RefCell<Vec<f32>> = RefCell::new(DEFAULT_RAMP_STARTS.to_vec());
+}
+
+/// Choose the map that `road_z`, `finish_x`, ramps and `World::generate` use (per thread).
+#[allow(dead_code)] // `Game::new_for` resolves the map itself; kept for tools and tests
+pub fn set_map(kind: MapKind) {
+    set_active(if kind == MapKind::Vegas { crate::citymap::vegas() } else { None });
+}
+
+/// Use this exact map (or the made-up Strip for None).
+pub fn set_active(m: Option<&'static CityMap>) {
+    ACTIVE.with(|a| a.set(m));
+    RAMP_STARTS.with(|r| *r.borrow_mut() = m.map_or(DEFAULT_RAMP_STARTS.to_vec(), |m| m.ramp_starts()));
+}
+
+pub fn active_map() -> Option<&'static CityMap> {
+    ACTIVE.with(|a| a.get())
+}
+
+/// Where the finish arch stands.
+pub fn finish_x() -> f32 {
+    STRIP_START + active_map().map_or(STRIP_LEN, |m| m.len)
+}
+
+pub fn ramp_starts() -> Vec<f32> {
+    RAMP_STARTS.with(|r| r.borrow().clone())
+}
 pub const ROAD_HALF: f32 = 13.0;
 /// Inner face of the invisible wall that keeps you on the sidewalk.
 pub const SIDE_WALL_Z: f32 = 19.0;
@@ -34,9 +70,9 @@ pub const OPEN_SKY_MARGIN: f32 = 70.0;
 /// True when `p` is out beyond the edge of the level (the "open sky"), where
 /// nothing is built and endless raider saucers come out to fight.
 pub fn off_map(p: Vec2) -> bool {
-    p.x < LOT_MIN_X - OPEN_SKY_MARGIN
-        || p.x > FINISH_X + OPEN_SKY_MARGIN
-        || (p.y - road_z(p.x)).abs() > OPEN_SKY_MARGIN
+    // A real map has buildings far from the road: the open sky starts beyond them.
+    let side = active_map().map_or(OPEN_SKY_MARGIN, |m| OPEN_SKY_MARGIN.max(m.lateral_extent() + 40.0));
+    p.x < LOT_MIN_X - OPEN_SKY_MARGIN || p.x > finish_x() + OPEN_SKY_MARGIN || (p.y - road_z(p.x)).abs() > side
 }
 
 /// Curvy stretches of the Strip: (start x, end x, amplitude, shape).
@@ -52,6 +88,9 @@ const CURVES: [(f32, f32, f32, u8); 5] = [
 
 /// Lateral offset of the road's centre line at distance `x` along the Strip.
 pub fn road_z(x: f32) -> f32 {
+    if let Some(m) = active_map() {
+        return m.road_z(x);
+    }
     for &(a, b, amp, kind) in &CURVES {
         if x > a && x < b {
             let t = (x - a) / (b - a);
@@ -80,6 +119,8 @@ pub fn road_point(x: f32, off: f32) -> Vec2 {
 #[derive(Clone, Copy, Debug)]
 pub struct Ramp {
     pub x0: f32,
+    /// Centre line of the ramp (the road's z there; 0 on the made-up Strip).
+    pub z0: f32,
     pub len: f32,
     pub half_w: f32,
     pub h: f32,
@@ -89,7 +130,7 @@ impl Ramp {
     /// Height of the ramp surface above the ground at a point (0 off the ramp).
     pub fn height_at(&self, p: Vec2) -> f32 {
         let lx = p.x - self.x0;
-        if lx < 0.0 || lx > self.len || p.y.abs() > self.half_w {
+        if lx < 0.0 || lx > self.len || (p.y - self.z0).abs() > self.half_w {
             0.0
         } else {
             self.h * lx / self.len
@@ -97,11 +138,9 @@ impl Ramp {
     }
 }
 
-const RAMP_STARTS: [f32; 5] = [50.0, 340.0, 640.0, 940.0, 1240.0];
-
 /// Is `x` inside a ramp's no-obstacles zone?
 pub fn in_clear_zone(x: f32) -> bool {
-    RAMP_STARTS.iter().any(|&x0| x > x0 - 14.0 && x < x0 + 16.0 + 64.0)
+    RAMP_STARTS.with(|r| r.borrow().iter().any(|&x0| x > x0 - 14.0 && x < x0 + 16.0 + 64.0))
 }
 
 pub const NEON: [Color; 6] = [
@@ -115,6 +154,19 @@ pub const NEON: [Color; 6] = [
 
 pub fn neon(i: usize) -> Color {
     NEON[i % NEON.len()]
+}
+
+/// A way into a building: a glowing arch in the wall beside the sidewalk.
+/// (A real-city map would list its doors the same way.)
+pub struct Door {
+    /// On the sidewalk, against the wall.
+    pub pos: Vec2,
+    /// Unit vector pointing out toward the road.
+    pub front: Vec2,
+    #[allow(dead_code)] // kept for linking doors to buildings (e.g. a real-city map)
+    pub building: usize,
+    pub theme: Theme,
+    pub name: &'static str,
 }
 
 /// A casino/hotel block. All look-variation is rolled once at generation time
@@ -154,6 +206,7 @@ pub struct World {
     pub buildings: Vec<Building>,
     pub props: Vec<Prop>,
     pub ramps: Vec<Ramp>,
+    pub doors: Vec<Door>,
 }
 
 impl World {
@@ -163,7 +216,7 @@ impl World {
     }
 
     pub fn generate() -> World {
-        let mut w = World { statics: Vec::new(), lot_walls: Vec::new(), buildings: Vec::new(), props: Vec::new(), ramps: Vec::new() };
+        let mut w = World { statics: Vec::new(), lot_walls: Vec::new(), buildings: Vec::new(), props: Vec::new(), ramps: Vec::new(), doors: Vec::new() };
         w.build_walls();
         w.build_ramps();
         w.build_buildings();
@@ -175,7 +228,7 @@ impl World {
     /// Invisible-ish collision walls enclosing the lot and the Strip.
     fn build_walls(&mut self) {
         let hz = LOT_HALF_Z;
-        let end_x = FINISH_X + 40.0;
+        let end_x = finish_x() + 40.0;
         let mid = (LOT_MIN_X + end_x) * 0.5;
         let s = &mut self.statics;
         // Lot: west, north, south.
@@ -207,10 +260,19 @@ impl World {
 
     fn build_buildings(&mut self) {
         // Casinos down both sides of the Strip, packed shoulder to shoulder and
-        // turned to follow the bends in the road.
+        // turned to follow the bends in the road. (A real map places the real ones.)
+        let real = active_map();
+        if let Some(m) = real {
+            self.add_map_buildings(m);
+        }
         for side in [-1.0f32, 1.0] {
+            if real.is_some() {
+                break;
+            }
             let mut x = STRIP_START + 4.0;
-            while x < FINISH_X + 40.0 {
+            // Every so often a building gets a door.
+            let mut next_door = STRIP_START + if side > 0.0 { 90.0 } else { 190.0 } + rand_range(0.0, 40.0);
+            while x < finish_x() + 40.0 {
                 let width = rand_range(15.0, 27.0);
                 let depth = rand_range(18.0, 30.0);
                 let height = rand_range(16.0, 52.0);
@@ -220,7 +282,21 @@ impl World {
                 // A little extra clearance so a building on the inside of a bend
                 // never pokes onto the sidewalk.
                 let pos = road_point(xc, 0.0) + n * (side * (SIDE_WALL_Z + 2.5 + depth * 0.5));
-                self.add_building(pos, n * (-side), width, depth, height);
+                let front = n * (-side);
+                if xc >= next_door && xc < finish_x() - 60.0 && width >= 17.0 {
+                    let theme = Theme::ALL[self.doors.len() % Theme::ALL.len()];
+                    let names = theme.names();
+                    self.doors.push(Door {
+                        // The wall's inner face is at SIDE_WALL_Z; stand just in front of it.
+                        pos: pos + front * (depth * 0.5 + 2.7),
+                        front,
+                        building: self.buildings.len(),
+                        theme,
+                        name: names[(rand_range(0.0, names.len() as f32) as usize).min(names.len() - 1)],
+                    });
+                    next_door = xc + rand_range(210.0, 290.0);
+                }
+                self.add_building(pos, front, width, depth, height);
                 x += width * yaw.cos().max(0.6) + rand_range(0.0, 1.5);
             }
         }
@@ -238,6 +314,52 @@ impl World {
         for i in 0..3 {
             let depth = 20.0;
             self.add_building(Vec2::new(LOT_MIN_X - 3.0 - depth * 0.5, -22.0 + i as f32 * 22.0), Vec2::new(1.0, 0.0), 22.0, depth, rand_range(12.0, 30.0));
+        }
+    }
+
+    /// Real buildings from a map: each turned so its facade looks at the road, and
+    /// a door (to a themed interior) in front of the big named ones.
+    fn add_map_buildings(&mut self, m: &CityMap) {
+        let mut last_door_x = f32::MIN;
+        for mb in &m.buildings {
+            let to_road = Vec2::new(0.0, m.road_z(mb.cx) - mb.cz);
+            if to_road.len() < 1e-3 {
+                continue;
+            }
+            let want = to_road.norm();
+            // The footprint's four sides; the one that faces the road best is the facade.
+            let along = Vec2::from_yaw(mb.yaw);
+            let across = along.right_of();
+            let mut front = along;
+            let mut best = f32::MIN;
+            let mut front_is_w = true;
+            for (v, is_w) in [(along, true), (-along, true), (across, false), (-across, false)] {
+                let d = v.x * want.x + v.y * want.y;
+                if d > best {
+                    best = d;
+                    front = v;
+                    front_is_w = is_w;
+                }
+            }
+            let (width, depth) = if front_is_w { (mb.d, mb.w) } else { (mb.w, mb.d) };
+            let idx = self.buildings.len();
+            self.add_building(Vec2::new(mb.cx, mb.cz), front, width, depth, mb.h.max(6.0));
+            let side = if mb.cz > m.road_z(mb.cx) { 1.0 } else { -1.0 };
+            if let Some(name) = mb.name {
+                let in_range = mb.cx > STRIP_START + 60.0 && mb.cx < finish_x() - 60.0;
+                if in_range && width * depth >= 2500.0 && mb.cx - last_door_x >= 150.0 {
+                    let theme = Theme::ALL[self.doors.len() % Theme::ALL.len()];
+                    let n = Vec2::from_yaw(road_yaw(mb.cx)).right_of();
+                    self.doors.push(Door {
+                        pos: road_point(mb.cx, side * (SIDE_WALL_Z - 0.2)),
+                        front: n * (-side),
+                        building: idx,
+                        theme,
+                        name,
+                    });
+                    last_door_x = mb.cx;
+                }
+            }
         }
     }
 
@@ -260,10 +382,11 @@ impl World {
     /// Jump ramps on the straight stretches, each with solid side flanks so
     /// nothing drives into the wedge sideways.
     fn build_ramps(&mut self) {
-        for (i, &x0) in RAMP_STARTS.iter().enumerate() {
-            let r = Ramp { x0, len: 16.0, half_w: 6.0, h: 3.8 + 0.4 * (i % 3) as f32 };
+        for (i, x0) in ramp_starts().into_iter().enumerate() {
+            let z0 = if active_map().is_some() { road_z(x0 + 8.0) } else { 0.0 };
+            let r = Ramp { x0, z0, len: 16.0, half_w: 6.0, h: 3.8 + 0.4 * (i % 3) as f32 };
             for side in [-1.0f32, 1.0] {
-                self.statics.push(Obb::aabb(x0 + r.len * 0.5, side * (r.half_w + 0.35), r.len * 0.5, 0.35, 0.5));
+                self.statics.push(Obb::aabb(x0 + r.len * 0.5, z0 + side * (r.half_w + 0.35), r.len * 0.5, 0.35, 0.5));
             }
             self.ramps.push(r);
         }
@@ -271,7 +394,7 @@ impl World {
 
     fn build_street_furniture(&mut self) {
         let mut x = STRIP_START + 12.0;
-        while x < FINISH_X + 20.0 {
+        while x < finish_x() + 20.0 {
             for side in [-1.0f32, 1.0] {
                 self.props.push(Prop {
                     kind: PropKind::Streetlight,
@@ -294,7 +417,7 @@ impl World {
     /// One or two per 26 m slot, never blocking the whole 26 m road.
     fn build_obstacles(&mut self) {
         let mut x = STRIP_START + 55.0;
-        while x < FINISH_X - 40.0 {
+        while x < finish_x() - 40.0 {
             if in_clear_zone(x) {
                 x += 26.0; // ramp run-up and landing zone: nothing to crash into
                 continue;
