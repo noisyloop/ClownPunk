@@ -25,6 +25,19 @@ MAX_SETBACK = 700.0   # ignore buildings farther than this from the road
 MIN_AREA = 450.0      # unnamed buildings smaller than this are dropped
 
 
+ALLOWED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 &'.-")
+
+
+def clean_name(raw):
+    """OpenStreetMap tags are written by anyone, so treat them as untrusted text: keep only
+    plain letters, digits, spaces and a little punctuation, cap the length, and drop names
+    that are mostly junk. The result is data for the game to display, never instructions."""
+    s = "".join(ch for ch in str(raw) if ch in ALLOWED).strip()
+    s = " ".join(s.split())[:32].strip()
+    letters = sum(ch.isalpha() for ch in s)
+    return s if letters >= 3 and letters * 2 >= len(s) else ""
+
+
 def project(lat, lon, lat0, lon0):
     """Equirectangular metres east/north of the origin (fine at city scale)."""
     return ((lon - lon0) * 111320.0 * math.cos(math.radians(lat0)), (lat - lat0) * 110574.0)
@@ -194,7 +207,7 @@ def main(roads_path, blds_path, out_path):
             continue
         cx, cz, w, d, yaw = rect
         area = w * d
-        name = str(tags.get("name", "")).strip()
+        name = clean_name(tags.get("name", ""))
         if area < MIN_AREA and not name:
             continue
         if cx < STRIP_START - 150 or cx > STRIP_START + (a_max - a_min) + 150:
@@ -209,10 +222,10 @@ def main(roads_path, blds_path, out_path):
             dropped_close += 1
             continue
         h = min(parse_height(tags, area), 160.0)
-        name = name.replace("\n", " ")[:40]
         out_b.append((cx, cz, w, d, yaw, h, name or "-"))
 
     out_b.sort(key=lambda b: b[0])
+    # Numbers and cleaned names only: nothing else from the download reaches the map file.
     with open(out_path, "w") as f:
         f.write("# ClownPunk map: Las Vegas Strip (Tropicana Ave to the Wynn)\n")
         f.write("# Data (c) OpenStreetMap contributors, ODbL. Made by tools/osm_to_map.py\n")
