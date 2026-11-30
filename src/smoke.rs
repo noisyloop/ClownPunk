@@ -215,10 +215,50 @@ impl Smoke {
                 }
                 28 => input.shoot = true,
                 31 => self.shot("ufo_fly"),
+                // Open sky: raiders of every kind, bolts, a missile and pickups.
+                34 => {
+                    use crate::ufo::{Kind, Ufo};
+                    game.ufo.pos = Vec2::new(0.0, world::OPEN_SKY_MARGIN + 150.0);
+                    game.ufo.y = 36.0;
+                    game.ufo.yaw = 0.0;
+                    game.ufo.pitch = 0.0;
+                    game.ufo.vel = crate::math::Vec3::ZERO;
+                    game.saucers.clear();
+                    let c = crate::math::Color::rgb;
+                    for (kind, dx, dz, y, col, hurt) in [
+                        (Kind::Drone, 60.0f32, -8.0f32, 38.0f32, c(0.3, 1.0, 0.45), false),
+                        (Kind::Hunter, 34.0, 12.0, 33.0, c(1.0, 0.3, 0.1), true),
+                        (Kind::Heavy, 90.0, 6.0, 44.0, c(0.7, 0.2, 1.0), true),
+                        (Kind::Drone, -70.0, 20.0, 40.0, c(0.2, 0.9, 1.0), false),
+                        (Kind::Hunter, 20.0, -140.0, 70.0, c(1.0, 0.3, 0.1), false),
+                    ] {
+                        let mut u = Ufo::raider(kind, game.ufo.pos + Vec2::new(dx, dz), y, col);
+                        u.fire_cd = 999.0;
+                        if hurt {
+                            u.hp = u.max_hp * 0.5;
+                        }
+                        game.saucers.push(u);
+                    }
+                    game.score = 1850;
+                    game.combo = 3;
+                    game.combo_timer = 2.4;
+                    game.ufo_shield = 0.6;
+                    game.missiles = 5.0;
+                    game.weapon = crate::state::Weapon::Missiles;
+                    let uc = game.ufo.centre();
+                    game.bolts.push(crate::state::Bolt { pos: uc + crate::math::Vec3::new(14.0, 1.0, 3.0), vel: crate::math::Vec3::new(-34.0, 0.0, -2.0), ttl: 4.0, dmg: 0.2 });
+                    game.pickups.push(crate::state::Pickup { pos: uc + crate::math::Vec3::new(26.0, -3.0, -6.0), kind: crate::state::PickupKind::Repair, ttl: 20.0 });
+                    game.pickups.push(crate::state::Pickup { pos: uc + crate::math::Vec3::new(22.0, 2.0, 8.0), kind: crate::state::PickupKind::Ammo, ttl: 20.0 });
+                }
+                36 => {
+                    game.hit_marker = 0.3;
+                    game.hit_kill = true;
+                }
+                38 => self.shot("sky"),
                 _ => {}
             }
         }
-        self.frame > 900 || (self.laser_at > 0 && self.frame > self.laser_at + 33 && self.pending.is_none())
+        self.frame > 900 || (self.laser_at > 0 && self.frame > self.laser_at + 45 && self.pending.is_none())
     }
 
     /// Called after drawing, before the buffer swap.

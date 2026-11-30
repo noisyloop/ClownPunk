@@ -41,6 +41,40 @@ pub const WILD_SPEED: f32 = 9.0;
 /// Raiders (open-sky saucers) fly a little faster than the ones over the Strip.
 pub const RAIDER_SPEED: f32 = 13.0;
 
+/// What a raider is. Drones plink from afar, hunters stick close and are tougher,
+/// heavies are slow tanks that fire a spread of three bolts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Drone,
+    Hunter,
+    Heavy,
+}
+
+impl Kind {
+    pub fn hp(self) -> f32 {
+        match self {
+            Kind::Drone => 1.0,
+            Kind::Hunter => 2.0,
+            Kind::Heavy => 5.0,
+        }
+    }
+    pub fn speed(self) -> f32 {
+        match self {
+            Kind::Drone => RAIDER_SPEED,
+            Kind::Hunter => 19.0,
+            Kind::Heavy => 8.0,
+        }
+    }
+    /// How far from the pilot it roams.
+    pub fn swarm(self) -> f32 {
+        match self {
+            Kind::Drone => 90.0,
+            Kind::Hunter => 28.0,
+            Kind::Heavy => 60.0,
+        }
+    }
+}
+
 pub struct Ufo {
     pub pos: Vec2,
     /// Height of the saucer's centre above the ground.
@@ -71,6 +105,11 @@ pub struct Ufo {
     /// A raider: spawned in the open sky, roams around `swarm` (the pilot) instead of the road.
     pub free: bool,
     pub swarm: Vec2,
+    pub kind: Kind,
+    pub hp: f32,
+    pub max_hp: f32,
+    /// Seconds until a raider may shoot again.
+    pub fire_cd: f32,
 }
 
 /// What happened during one flown tick.
@@ -111,6 +150,10 @@ impl Ufo {
             home_x: pos.x,
             free: false,
             swarm: pos,
+            kind: Kind::Drone,
+            hp: 1.0,
+            max_hp: 1.0,
+            fire_cd: 0.0,
         }
     }
 
@@ -124,10 +167,14 @@ impl Ufo {
     }
 
     /// An open-sky raider that hunts around `swarm`.
-    pub fn raider(pos: Vec2, y: f32, color: Color) -> Ufo {
+    pub fn raider(kind: Kind, pos: Vec2, y: f32, color: Color) -> Ufo {
         let mut u = Ufo::new(pos, rand_range(0.0, 6.28), y, color);
         u.free = true;
         u.swarm = pos;
+        u.kind = kind;
+        u.hp = kind.hp();
+        u.max_hp = kind.hp();
+        u.fire_cd = rand_range(1.5, 4.0);
         u
     }
 
@@ -264,7 +311,8 @@ impl Ufo {
         let to = self.target - self.pos;
         if self.retarget <= 0.0 || to.len() < 4.0 {
             if self.free {
-                self.target = self.swarm + Vec2::new(rand_range(-90.0, 90.0), rand_range(-90.0, 90.0));
+                let r = self.kind.swarm();
+                self.target = self.swarm + Vec2::new(rand_range(-r, r), rand_range(-r, r));
                 self.target_y = rand_range(6.0, MAX_ALT - 8.0);
                 self.retarget = rand_range(4.0, 8.0);
             } else {
@@ -276,7 +324,7 @@ impl Ufo {
         }
         let to = Vec3::new(self.target.x - self.pos.x, self.target_y - self.y, self.target.y - self.pos.y);
         let dist = to.len().max(1e-3);
-        let top = if self.free { RAIDER_SPEED } else { WILD_SPEED };
+        let top = if self.free { self.kind.speed() } else { WILD_SPEED };
         let want = to * (top.min(dist) / dist);
         let k = (1.2 * dt).min(1.0);
         self.vel = self.vel + (want - self.vel) * k;

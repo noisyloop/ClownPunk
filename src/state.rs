@@ -20,7 +20,9 @@ use crate::collision::Obb;
 use crate::math::{angle_diff, approach, Color, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range, Input};
 use crate::player::{self, Player};
-use crate::ufo::{self, Neighbour, Ufo};
+use crate::save::{self, Save};
+use crate::sfx::Sfx;
+use crate::ufo::{self, Kind, Neighbour, Ufo};
 use crate::world::{self, World};
 use crate::zombies::{self, ZState, Zombie};
 
@@ -56,8 +58,78 @@ pub const LASER_TTL: f32 = 0.6;
 pub struct Boom {
     pub pos: Vec3,
     pub ttl: f32,
+    /// 1.0 for a downed saucer, bigger for a missile blast.
+    pub size: f32,
 }
 pub const BOOM_TTL: f32 = 0.7;
+
+/// What the UFO is shooting. Switch with 1 / 2 / 3 or the mouse wheel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weapon {
+    /// Fast, accurate, 1 damage a shot.
+    Cannons,
+    /// Five pellets in a cone, short range: shreds anything close.
+    Spread,
+    /// Slow homing missile with a blast that hits everything near it (limited ammo).
+    Missiles,
+}
+
+impl Weapon {
+    pub const ALL: [Weapon; 3] = [Weapon::Cannons, Weapon::Spread, Weapon::Missiles];
+    pub fn name(self) -> &'static str {
+        match self {
+            Weapon::Cannons => "CANNONS",
+            Weapon::Spread => "SPREAD",
+            Weapon::Missiles => "MISSILES",
+        }
+    }
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// An enemy bolt flying at your UFO.
+#[derive(Clone, Copy)]
+pub struct Bolt {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub ttl: f32,
+    /// Shield it strips (1.0 = a full shield).
+    pub dmg: f32,
+}
+
+/// One of your homing missiles.
+#[derive(Clone, Copy)]
+pub struct Rocket {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub ttl: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PickupKind {
+    /// Restores a heart and the whole shield.
+    Repair,
+    /// Three missiles.
+    Ammo,
+}
+
+/// Dropped by downed raiders; fly into it.
+pub struct Pickup {
+    pub pos: Vec3,
+    pub kind: PickupKind,
+    pub ttl: f32,
+}
+
+pub const MAX_MISSILES: f32 = 8.0;
+const MISSILE_SPEED: f32 = 42.0;
+const MISSILE_BLAST: f32 = 9.0;
+const SPREAD_RANGE: f32 = 55.0;
+const SPREAD_COOLDOWN: f32 = 0.55;
+const MISSILE_COOLDOWN: f32 = 0.8;
+const BOLT_SPEED: f32 = 34.0;
+/// Seconds without a hit before the UFO shield recharges.
+const SHIELD_DELAY: f32 = 4.0;
 
 /// Floating comic-book text ("BONK!") anchored in the world.
 pub struct Popup {
@@ -120,6 +192,27 @@ pub struct Game {
     /// Wild saucers roaming the lot and the Strip. They avoid each other and you.
     pub saucers: Vec<Ufo>,
     pub saucers_down: u32,
+    pub weapon: Weapon,
+    /// Homing missiles left (regenerates slowly).
+    pub missiles: f32,
+    pub bolts: Vec<Bolt>,
+    pub rockets: Vec<Rocket>,
+    pub pickups: Vec<Pickup>,
+    /// UFO shield 0..1. It soaks bolts; at 0 they cost hearts.
+    pub ufo_shield: f32,
+    shield_cd: f32,
+    pub shield_flash: f32,
+    /// Crosshair hit marker (seconds left) and whether the hit was a kill.
+    pub hit_marker: f32,
+    pub hit_kill: bool,
+    /// A short freeze on big hits.
+    hitstop: f32,
+    pub best_combo: u32,
+    pub save: Save,
+    pub new_best: bool,
+    run_saved: bool,
+    /// Sound effects queued for the platform layer (deduplicated per frame).
+    pub sfx: Vec<(Sfx, f32)>,
     /// Points from shooting saucers (raiders in the open sky are worth double).
     pub score: u32,
     /// Chain kills within `COMBO_WINDOW` seconds raise the multiplier (max 5).
@@ -173,6 +266,22 @@ impl Game {
             flying: false,
             saucers: Vec::new(),
             saucers_down: 0,
+            weapon: Weapon::Cannons,
+            missiles: 4.0,
+            bolts: Vec::new(),
+            rockets: Vec::new(),
+            pickups: Vec::new(),
+            ufo_shield: 1.0,
+            shield_cd: 0.0,
+            shield_flash: 0.0,
+            hit_marker: 0.0,
+            hit_kill: false,
+            hitstop: 0.0,
+            best_combo: 0,
+            save: save::load(),
+            new_best: false,
+            run_saved: false,
+            sfx: Vec::new(),
             score: 0,
             combo: 0,
             combo_timer: 0.0,
@@ -370,6 +479,9 @@ impl Game {
                     self.start_run();
                 }
                 if input.quit {
+                    if self.score > 0 {
+                        self.finish_run();
+                    }
                     self.quit = true;
                 }
             }
@@ -388,7 +500,18 @@ impl Game {
             self.mode = Mode::Paused;
             return;
         }
+        self.hit_marker = (self.hit_marker - dt).max(0.0);
+        self.shield_flash = (self.shield_flash - dt).max(0.0);
+        if self.hitstop > 0.0 {
+            self.hitstop -= dt; // a brief freeze on big hits
+            return;
+        }
         self.run_time += dt;
+        self.missiles = (self.missiles + dt / 5.0).min(MAX_MISSILES);
+        self.shield_cd -= dt;
+        if self.shield_cd <= 0.0 {
+            self.ufo_shield = (self.ufo_shield + 0.12 * dt).min(1.0);
+        }
         self.shake = (self.shake - dt * 3.0).max(0.0);
         self.laser_flash = (self.laser_flash - dt).max(0.0);
         self.laser_burst = (self.laser_burst - dt).max(0.0);
@@ -423,6 +546,10 @@ impl Game {
         }
         self.update_open_sky(dt);
         self.update_saucers(dt);
+        self.update_raider_fire(dt);
+        self.update_bolts(dt);
+        self.update_rockets(dt);
+        self.update_pickups(dt);
 
         // Cars nobody is driving coast to a stop and animate their trunks.
         for i in 0..self.cars.len() {
@@ -438,6 +565,7 @@ impl Game {
 
         if self.player.health <= 0 {
             self.mode = Mode::GameOver;
+            self.finish_run();
         }
     }
 
@@ -462,18 +590,19 @@ impl Game {
         self.player.shoot_cd = SHOT_COOLDOWN;
         self.player.recoil = 1.0;
         self.player.muzzle = 0.07;
+        self.play(Sfx::Pistol, 0.55);
         let origin = self.player.eye();
         let dir = self.player.shot_dir();
         let right = Vec2::from_yaw(self.player.yaw).right_of();
         let muzzle = origin + Vec3::from_xz(right * 0.22, -0.18) + dir * 0.6;
-        self.shoot(origin, dir, muzzle, obstacles, false);
+        self.shoot(origin, dir, muzzle, obstacles, false, 1.0, SHOT_RANGE);
     }
 
     /// HITSCAN SHOT: an instantaneous ray from `origin` along `dir`. We find
     /// the nearest thing it touches among: world boxes, the ground, zombie
     /// hit-spheres and saucers. A zombie or saucer that is nearest dies.
-    fn shoot(&mut self, origin: Vec3, dir: Vec3, muzzle: Vec3, obstacles: &[Obb], from_ufo: bool) {
-        let mut best = SHOT_RANGE;
+    fn shoot(&mut self, origin: Vec3, dir: Vec3, muzzle: Vec3, obstacles: &[Obb], from_ufo: bool, dmg: f32, range: f32) {
+        let mut best = range;
         for b in obstacles {
             if let Some(t) = b.ray(origin, dir, best) {
                 best = best.min(t);
@@ -509,13 +638,13 @@ impl Game {
         self.tracers.push(Tracer { from: muzzle, to: origin + dir * best, ttl: 0.12, ally: from_ufo });
 
         if let Some(i) = saucer_hit {
-            self.destroy_saucer(i);
+            self.damage_saucer(i, dmg);
         }
         if let Some(i) = hit {
             let away = Vec2::new(dir.x, dir.z).norm();
             let pos = self.zombies[i].pos;
             self.zombies[i].kill(away * 7.0);
-            self.kills += 1;
+            self.zombie_down();
             self.laser_charge = (self.laser_charge + LASER_PER_KILL).min(1.0);
             let texts = ["BONK!", "BOING!", "POW!", "WHAM!"];
             let text = texts[(rand_range(0.0, 4.0) as usize) % 4];
@@ -528,14 +657,27 @@ impl Game {
         self.saucers[i].alive = false;
         self.saucers_down += 1;
         let free = self.saucers[i].free;
+        let kind = self.saucers[i].kind;
         self.combo = if self.combo_timer > 0.0 { (self.combo + 1).min(5) } else { 1 };
+        self.best_combo = self.best_combo.max(self.combo);
         self.combo_timer = COMBO_WINDOW;
-        self.score += (if free { RAIDER_POINTS } else { SAUCER_POINTS }) * self.combo;
+        self.hit_marker = 0.35;
+        self.hit_kill = true;
+        self.hitstop = if kind == Kind::Heavy { 0.09 } else { 0.045 };
+        self.sfx_at(Sfx::Boom, c, 1.0);
+        if self.combo > 1 {
+            self.play(Sfx::Combo, 0.5);
+        }
+        if free {
+            self.drop_pickup(c, kind);
+        }
+        let base = if free { RAIDER_POINTS } else { SAUCER_POINTS } * if kind == Kind::Drone { 1 } else if kind == Kind::Hunter { 2 } else { 4 };
+        self.score += base * self.combo;
         if free {
             self.sky_kills += 1;
         }
         self.laser_charge = (self.laser_charge + 0.12).min(1.0);
-        self.booms.push(Boom { pos: c, ttl: BOOM_TTL });
+        self.booms.push(Boom { pos: c, ttl: BOOM_TTL, size: if kind == Kind::Heavy { 1.8 } else { 1.0 } });
         self.popups.push(Popup { pos: c + Vec3::new(0.0, 2.5, 0.0), text: "BOOM!", ttl: 0.9 });
         self.shake = self.shake.max(0.3);
     }
@@ -569,6 +711,7 @@ impl Game {
     // ------------------------------------------------------------ flying ---
 
     fn enter_ufo(&mut self) {
+        self.play(Sfx::Board, 0.7);
         self.flying = true;
         self.ufo.yaw = self.player.yaw;
         self.ufo.pitch = self.player.pitch.clamp(-0.8, 0.8);
@@ -607,15 +750,54 @@ impl Game {
         self.player.vel = Vec2::ZERO;
         self.player.yaw = self.ufo.yaw;
 
-        if input.shoot && self.ufo.shoot_cd <= 0.0 {
-            self.ufo.shoot_cd = ufo::SHOT_COOLDOWN;
+        // Weapon select: 1 / 2 / 3 or the mouse wheel.
+        let mut pick = self.weapon.index();
+        if input.weapon != 0 {
+            pick = (input.weapon as usize - 1).min(2);
+        }
+        if input.weapon_step != 0 {
+            pick = (pick as i32 + input.weapon_step as i32).rem_euclid(3) as usize;
+        }
+        if pick != self.weapon.index() {
+            self.weapon = Weapon::ALL[pick];
+            self.play(Sfx::Switch, 0.5);
+        }
+
+        if (input.shoot || input.fire_held) && self.ufo.shoot_cd <= 0.0 {
             let dir = self.ufo.aim_dir();
             let c = self.ufo.centre();
+            let origin = c + Vec3::new(0.0, 0.2, 0.0);
             // Twin cannons: alternate left / right of the cockpit.
             let side = if (self.anim_time * 6.0) as i32 % 2 == 0 { 1.0 } else { -1.0 };
             let muzzle = c + Vec3::from_xz(self.ufo.right() * (0.9 * side), -0.3) + dir * 2.2;
-            let origin = c + Vec3::new(0.0, 0.2, 0.0);
-            self.shoot(origin, dir, muzzle, &boxes, true);
+            match self.weapon {
+                Weapon::Cannons => {
+                    self.ufo.shoot_cd = ufo::SHOT_COOLDOWN;
+                    self.play(Sfx::Cannon, 0.5);
+                    self.shoot(origin, dir, muzzle, &boxes, true, 1.0, SHOT_RANGE);
+                }
+                Weapon::Spread => {
+                    self.ufo.shoot_cd = SPREAD_COOLDOWN;
+                    self.play(Sfx::Spread, 0.7);
+                    self.shake = self.shake.max(0.2);
+                    for (dyaw, dpitch) in [(0.0f32, 0.0f32), (0.07, 0.0), (-0.07, 0.0), (0.0, 0.055), (0.0, -0.055)] {
+                        let d = crate::player::Player::look_dir(self.ufo.yaw + dyaw, (self.ufo.pitch + dpitch).clamp(-1.4, 1.4));
+                        self.shoot(origin, d, muzzle, &boxes, true, 1.0, SPREAD_RANGE);
+                    }
+                }
+                Weapon::Missiles => {
+                    if self.missiles >= 1.0 {
+                        self.missiles -= 1.0;
+                        self.ufo.shoot_cd = MISSILE_COOLDOWN;
+                        self.play(Sfx::Missile, 0.8);
+                        self.rockets.push(Rocket { pos: muzzle, vel: dir * MISSILE_SPEED + self.ufo.vel * 0.5, ttl: 4.5 });
+                    } else {
+                        self.ufo.shoot_cd = 0.4;
+                        self.play(Sfx::Switch, 0.5);
+                        self.say("OUT OF MISSILES (they recharge, or pick up AMMO)", 1.5);
+                    }
+                }
+            }
         }
 
         if input.exit_car {
@@ -632,6 +814,7 @@ impl Game {
         if self.ufo.pos.x >= world::FINISH_X && self.ufo.pos.x < world::FINISH_X + 30.0 && self.ufo.pos.y.abs() <= 16.0 && self.ufo.y <= 20.0 {
             self.final_time = self.run_time;
             self.mode = Mode::Won;
+            self.finish_run();
         }
     }
 
@@ -644,6 +827,231 @@ impl Game {
         let obstacles = self.obstacles(None);
         crate::collision::resolve_circle(&mut self.player.pos, player::RADIUS, &obstacles);
         self.say("Landed. E next to the UFO to fly again.", 3.0);
+    }
+
+    // ------------------------------------------------- combat helpers ---
+
+    /// Queue a sound effect (the loop plays them after the tick). Same effect
+    /// twice in a frame keeps the louder one.
+    fn play(&mut self, s: Sfx, vol: f32) {
+        match self.sfx.iter_mut().find(|e| e.0 == s) {
+            Some(e) => e.1 = e.1.max(vol),
+            None => self.sfx.push((s, vol)),
+        }
+    }
+
+    /// A sound that happened somewhere in the world: quieter when far away.
+    fn sfx_at(&mut self, s: Sfx, pos: Vec3, vol: f32) {
+        let ear = Vec3::from_xz(self.player.pos, if self.flying { self.ufo.y } else { 1.5 });
+        let d = (pos - ear).len();
+        self.play(s, vol * (1.0 - d / 260.0).clamp(0.12, 1.0));
+    }
+
+    fn zombie_down(&mut self) {
+        self.kills += 1;
+        self.score += 10;
+        self.play(Sfx::Zombie, 0.5);
+    }
+
+    /// A shot that did not kill: tick the hit marker, or destroy it at 0 hp.
+    fn damage_saucer(&mut self, i: usize, dmg: f32) {
+        self.saucers[i].hp -= dmg;
+        if self.saucers[i].hp <= 0.0 {
+            self.destroy_saucer(i);
+        } else {
+            self.hit_marker = 0.15;
+            self.hit_kill = false;
+            let c = self.saucers[i].centre();
+            self.play(Sfx::Hit, 0.6);
+            self.popups.push(Popup { pos: c + Vec3::new(0.0, 2.5, 0.0), text: "TING!", ttl: 0.5 });
+        }
+    }
+
+    /// Bolt or crash against your UFO: the shield soaks it, then hearts go.
+    fn hurt_ufo(&mut self, dmg: f32) {
+        self.shield_cd = SHIELD_DELAY;
+        self.shield_flash = 0.35;
+        if self.ufo_shield > 0.0 {
+            self.ufo_shield -= dmg;
+            self.shake = self.shake.max(0.25);
+            if self.ufo_shield <= 0.0 {
+                self.ufo_shield = 0.0;
+                self.play(Sfx::ShieldDown, 0.9);
+                self.say("SHIELD DOWN!", 2.0);
+            } else {
+                self.play(Sfx::ShieldHit, 0.7);
+            }
+        } else if self.player.hurt_timer <= 0.0 {
+            self.player.health -= 1;
+            self.player.hurt_timer = 1.2;
+            self.player.damage_flash = 0.6;
+            self.shake = self.shake.max(0.7);
+            self.hitstop = 0.08;
+            self.play(Sfx::Hurt, 1.0);
+        }
+    }
+
+    fn drop_pickup(&mut self, at: Vec3, kind: Kind) {
+        let hurt = self.player.health < player::MAX_HEALTH || self.ufo_shield < 0.5;
+        let r = rand_range(0.0, 1.0);
+        let repair = if kind == Kind::Heavy { 0.5 } else if hurt { 0.3 } else { 0.06 };
+        let pk = if r < repair {
+            Some(PickupKind::Repair)
+        } else if r < repair + if kind == Kind::Heavy { 0.5 } else { 0.14 } {
+            Some(PickupKind::Ammo)
+        } else {
+            None
+        };
+        if let Some(kind) = pk {
+            self.pickups.push(Pickup { pos: at, kind, ttl: 18.0 });
+        }
+    }
+
+    fn update_pickups(&mut self, dt: f32) {
+        let c = self.ufo.centre();
+        let flying = self.flying;
+        let mut got = Vec::new();
+        self.pickups.retain_mut(|p| {
+            p.ttl -= dt;
+            if flying && (p.pos - c).len() < ufo::RADIUS + 2.5 {
+                got.push((p.kind, p.pos));
+                return false;
+            }
+            p.ttl > 0.0
+        });
+        for (kind, pos) in got {
+            self.play(Sfx::Pickup, 0.8);
+            match kind {
+                PickupKind::Repair => {
+                    self.player.health = (self.player.health + 1).min(player::MAX_HEALTH);
+                    self.ufo_shield = 1.0;
+                    self.popups.push(Popup { pos, text: "REPAIRED!", ttl: 1.0 });
+                }
+                PickupKind::Ammo => {
+                    self.missiles = (self.missiles + 3.0).min(MAX_MISSILES);
+                    self.popups.push(Popup { pos, text: "MISSILES +3", ttl: 1.0 });
+                }
+            }
+        }
+    }
+
+    /// Raiders shoot at your UFO (only out in the open sky).
+    fn update_raider_fire(&mut self, dt: f32) {
+        if !(self.flying && self.open_sky) {
+            return;
+        }
+        let target = self.ufo.centre();
+        let tv = self.ufo.vel;
+        let mut shots: Vec<(Vec3, Kind)> = Vec::new();
+        for u in self.saucers.iter_mut().filter(|u| u.free && u.alive) {
+            u.fire_cd -= dt;
+            if u.fire_cd > 0.0 {
+                continue;
+            }
+            let d = (target - u.centre()).len();
+            let range = if u.kind == Kind::Hunter { 75.0 } else { 115.0 };
+            if d > 14.0 && d < range {
+                shots.push((u.centre(), u.kind));
+                u.fire_cd = match u.kind {
+                    Kind::Drone => rand_range(2.6, 4.2),
+                    Kind::Hunter => rand_range(1.3, 2.0),
+                    Kind::Heavy => rand_range(3.8, 5.0),
+                };
+            } else {
+                u.fire_cd = 0.5;
+            }
+        }
+        for (from, kind) in shots {
+            let d = (target - from).len();
+            // Aim a little ahead of you, but never perfectly.
+            let jitter = Vec3::new(rand_range(-1.0, 1.0), rand_range(-1.0, 1.0), rand_range(-1.0, 1.0)) * (d * 0.03);
+            let aim = target + tv * (d / BOLT_SPEED * 0.6) + jitter;
+            let dir = (aim - from).norm();
+            let spread: &[f32] = if kind == Kind::Heavy { &[-0.13, 0.0, 0.13] } else { &[0.0] };
+            for a in spread {
+                let (s, c) = a.sin_cos();
+                let dv = Vec3::new(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c);
+                let dmg = if kind == Kind::Heavy { 0.3 } else { 0.2 };
+                self.bolts.push(Bolt { pos: from + dv * 3.0, vel: dv * BOLT_SPEED, ttl: 4.0, dmg });
+            }
+            self.sfx_at(Sfx::RaiderFire, from, 0.5);
+        }
+    }
+
+    fn update_bolts(&mut self, dt: f32) {
+        let c = self.ufo.centre();
+        let flying = self.flying;
+        let mut hits = Vec::new();
+        self.bolts.retain_mut(|b| {
+            b.ttl -= dt;
+            b.pos = b.pos + b.vel * dt;
+            if flying && (b.pos - c).len() < ufo::RADIUS + 0.7 {
+                hits.push(b.dmg);
+                return false;
+            }
+            b.ttl > 0.0 && b.pos.y > 0.0
+        });
+        for d in hits {
+            self.hurt_ufo(d);
+        }
+    }
+
+    /// Homing missiles: steer toward the nearest saucer in front, blow up on contact.
+    fn update_rockets(&mut self, dt: f32) {
+        let mut i = 0;
+        while i < self.rockets.len() {
+            let mut r = self.rockets[i];
+            r.ttl -= dt;
+            let fwd = r.vel.norm();
+            let mut best: Option<(f32, Vec3)> = None;
+            for u in self.saucers.iter().filter(|u| u.alive) {
+                let d = u.centre() - r.pos;
+                let dist = d.len();
+                if dist < 130.0 && d.dot(fwd) / dist.max(1e-3) > 0.35 && best.map_or(true, |b| dist < b.0) {
+                    best = Some((dist, u.centre()));
+                }
+            }
+            if let Some((_, tc)) = best {
+                let want = (tc - r.pos).norm() * MISSILE_SPEED;
+                r.vel = r.vel + (want - r.vel) * (4.0 * dt).min(1.0);
+            }
+            r.pos = r.pos + r.vel * dt;
+            let touch = self.saucers.iter().any(|u| u.alive && (u.centre() - r.pos).len() < ufo::RADIUS + 1.0);
+            if touch || r.ttl <= 0.0 || r.pos.y < 0.0 {
+                self.rockets.swap_remove(i);
+                self.explode(r.pos);
+            } else {
+                self.rockets[i] = r;
+                i += 1;
+            }
+        }
+    }
+
+    /// Missile blast: 3 damage to every saucer within `MISSILE_BLAST`.
+    fn explode(&mut self, at: Vec3) {
+        self.booms.push(Boom { pos: at, ttl: BOOM_TTL, size: 2.4 });
+        self.sfx_at(Sfx::Boom, at, 0.8);
+        self.shake = self.shake.max(0.3);
+        let hit: Vec<usize> = (0..self.saucers.len())
+            .filter(|&i| self.saucers[i].alive && (self.saucers[i].centre() - at).len() < MISSILE_BLAST)
+            .collect();
+        for i in hit {
+            self.damage_saucer(i, 3.0);
+        }
+    }
+
+    /// End of a run (win, lose or quit): update and write the save file once.
+    fn finish_run(&mut self) {
+        if self.run_saved {
+            return;
+        }
+        self.run_saved = true;
+        self.new_best = self.score > self.save.high_score;
+        self.save.high_score = self.save.high_score.max(self.score);
+        self.save.best_combo = self.save.best_combo.max(self.best_combo);
+        self.save.total_saucers += self.saucers_down;
+        self.save.runs += 1;
+        save::store(&self.save);
     }
 
     /// Beyond the map edge there is an endless supply of raider saucers: keep a
@@ -684,7 +1092,15 @@ impl Game {
             let r = rand_range(RAIDER_SPAWN_MIN, RAIDER_SPAWN_MAX);
             let pos = anchor + Vec2::new(a.cos() * r, a.sin() * r);
             let y = (self.ufo.y + rand_range(-25.0, 25.0)).clamp(8.0, ufo::MAX_ALT - 6.0);
-            let u = Ufo::raider(pos, y, palette[self.sky_kills as usize % palette.len()]);
+            let r = rand_range(0.0, 1.0);
+            let (kind, color) = if self.sky_kills >= 12 && r < 0.15 {
+                (Kind::Heavy, Color::rgb(0.7, 0.2, 1.0))
+            } else if self.sky_kills >= 4 && r < 0.45 {
+                (Kind::Hunter, Color::rgb(1.0, 0.3, 0.1))
+            } else {
+                (Kind::Drone, palette[self.sky_kills as usize % palette.len()])
+            };
+            let u = Ufo::raider(kind, pos, y, color);
             if world::off_map(pos) && self.saucers.iter().all(|o| (o.centre() - u.centre()).len() > 16.0) {
                 self.saucers.push(u);
                 return;
@@ -769,6 +1185,7 @@ impl Game {
         if self.cars[ci].pos.x >= world::FINISH_X {
             self.final_time = self.run_time;
             self.mode = Mode::Won;
+            self.finish_run();
         }
     }
 
@@ -829,7 +1246,7 @@ impl Game {
             let zp = self.zombies[i].pos;
             let away = (zp - centre).norm();
             self.zombies[i].kill(away * 9.0);
-            self.kills += 1;
+            self.zombie_down();
             self.lasers.push(Laser { from: origin, to: Vec3::from_xz(zp, 1.2) });
             if n < 6 {
                 self.popups.push(Popup { pos: Vec3::from_xz(zp, 2.3), text: "ZAP!", ttl: 0.9 });
@@ -839,6 +1256,7 @@ impl Game {
         self.laser_burst = LASER_TTL;
         self.laser_origin = origin;
         self.laser_flash = 0.35;
+        self.play(Sfx::Laser, 0.9);
         self.shake = self.shake.max(0.7);
         let plural = if hits.len() == 1 { "zombie" } else { "zombies" };
         self.say(&format!("CLOWN LASERS! {} {} vaporised", hits.len(), plural), 2.5);
@@ -944,7 +1362,7 @@ impl Game {
                 let away = Vec2::new(dir.x, dir.z).norm();
                 let zp = self.zombies[zi].pos;
                 self.zombies[zi].kill(away * 6.0);
-                self.kills += 1;
+                self.zombie_down();
                 self.laser_charge = (self.laser_charge + LASER_PER_KILL).min(1.0);
                 if rand_chance(0.5) {
                     self.popups.push(Popup { pos: Vec3::from_xz(zp, 2.2), text: "HONK!", ttl: 0.9 });
@@ -975,7 +1393,7 @@ impl Game {
                     let push = fwd * self.cars[ci].speed * 0.5 + side * 4.0;
                     let pos = z.pos;
                     self.zombies[zi].kill(push);
-                    self.kills += 1;
+                    self.zombie_down();
                     self.laser_charge = (self.laser_charge + LASER_PER_KILL).min(1.0);
                     self.cars[ci].speed *= 0.72;
                     self.popups.push(Popup { pos: Vec3::from_xz(pos, 2.2), text: "SPLAT!", ttl: 0.9 });
@@ -1758,5 +2176,204 @@ mod tests {
             tick(&mut g, &Input { forward: true, ..Default::default() });
         }
         assert_eq!(g.mode, Mode::Won);
+    }
+
+    // ------------------------------------------- weapons, raiders, shield ---
+
+    fn sky_arena() -> Game {
+        let mut g = arena();
+        g.ufo.pos = Vec2::new(0.0, world::OPEN_SKY_MARGIN + 150.0);
+        fly(&mut g);
+        g.ufo.y = 30.0;
+        // Boarding ticked once: drop any raider that spawned, and stop more, so tests place their own.
+        g.saucers.clear();
+        g.sky_spawn_cd = 1.0e9;
+        g
+    }
+
+    fn raider_at(g: &mut Game, kind: Kind, ahead: f32) {
+        let mut s = Ufo::raider(kind, Vec2::new(g.ufo.pos.x + ahead, g.ufo.pos.y), g.ufo.y, Color::rgb(1.0, 0.3, 0.2));
+        s.fire_cd = 999.0;
+        g.saucers.push(s);
+    }
+
+    fn fire(g: &mut Game) {
+        g.ufo.shoot_cd = 0.0;
+        tick(g, &Input { shoot: true, ..Default::default() });
+    }
+
+    #[test]
+    fn weapons_switch_with_keys_and_wheel_and_cannons_queue_a_sound() {
+        let mut g = sky_arena();
+        assert_eq!(g.weapon, Weapon::Cannons);
+        tick(&mut g, &Input { weapon: 3, ..Default::default() });
+        assert_eq!(g.weapon, Weapon::Missiles);
+        tick(&mut g, &Input { weapon_step: 1, ..Default::default() });
+        assert_eq!(g.weapon, Weapon::Cannons, "wheel wraps around");
+        tick(&mut g, &Input { weapon_step: -1, ..Default::default() });
+        assert_eq!(g.weapon, Weapon::Missiles);
+        tick(&mut g, &Input { weapon: 1, ..Default::default() });
+        g.sfx.clear();
+        raider_at(&mut g, Kind::Drone, 200.0);
+        fire(&mut g);
+        assert!(g.sfx.iter().any(|e| e.0 == Sfx::Cannon));
+    }
+
+    #[test]
+    fn tough_raiders_take_several_hits_and_show_a_hit_marker() {
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Hunter, 30.0);
+        g.ufo.yaw = 0.0;
+        g.ufo.pitch = 0.0;
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 0, "hunter has 2 hp");
+        assert!(g.hit_marker > 0.0 && !g.hit_kill);
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 1);
+        assert!(g.hit_kill);
+        assert!(g.score >= RAIDER_POINTS * 2, "hunters are worth double: {}", g.score);
+    }
+
+    #[test]
+    fn spread_shreds_a_close_heavy_but_cannot_reach_far() {
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Heavy, 20.0);
+        g.ufo.yaw = 0.0;
+        g.ufo.pitch = 0.0;
+        tick(&mut g, &Input { weapon: 2, ..Default::default() });
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 1, "all five pellets hit a heavy at 20 m, which is exactly its 5 hp");
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Drone, 90.0);
+        g.ufo.yaw = 0.0;
+        tick(&mut g, &Input { weapon: 2, ..Default::default() });
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 0, "out of spread range");
+    }
+
+    #[test]
+    fn missiles_home_in_blast_neighbours_and_run_out_of_ammo() {
+        let mut g = sky_arena();
+        g.ufo.yaw = 0.0;
+        g.ufo.pitch = 0.0;
+        raider_at(&mut g, Kind::Drone, 70.0);
+        // A neighbour 5 m from the first and well off the line of fire: caught by the blast only.
+        let mut n = Ufo::raider(Kind::Drone, Vec2::new(g.ufo.pos.x + 70.0, g.ufo.pos.y + 5.0), g.ufo.y, Color::rgb(0.2, 1.0, 0.3));
+        n.fire_cd = 999.0;
+        g.saucers.push(n);
+        tick(&mut g, &Input { weapon: 3, ..Default::default() });
+        let before = g.missiles;
+        fire(&mut g);
+        assert_eq!(g.rockets.len(), 1);
+        assert!(g.missiles < before);
+        for _ in 0..(4 * 60) {
+            // Saucers don't move in this test (fire_cd is huge, but they wander): pin them.
+            for s in &mut g.saucers {
+                s.vel = Vec3::ZERO;
+                s.pos = Vec2::new(s.pos.x, s.pos.y);
+            }
+            tick(&mut g, &Input::default());
+            if g.rockets.is_empty() {
+                break;
+            }
+        }
+        assert!(g.rockets.is_empty(), "the missile found something to hit");
+        assert!(g.saucers_down >= 1, "downed {}", g.saucers_down);
+        g.missiles = 0.0;
+        fire(&mut g);
+        assert!(g.rockets.is_empty(), "no ammo, no missile");
+    }
+
+    #[test]
+    fn raiders_shoot_bolts_that_drain_the_shield_then_hearts() {
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Drone, 60.0);
+        g.saucers[0].fire_cd = 0.0;
+        for _ in 0..3 {
+            tick(&mut g, &Input::default());
+        }
+        assert!(!g.bolts.is_empty(), "the raider fired");
+        // Run bolts into the UFO until the shield is gone.
+        let hearts = g.player.health;
+        for _ in 0..4 {
+            g.hurt_ufo(0.3);
+        }
+        assert_eq!(g.ufo_shield, 0.0);
+        assert_eq!(g.player.health, hearts, "the shield soaked it all");
+        g.hurt_ufo(0.3);
+        assert_eq!(g.player.health, hearts - 1, "shield down: hearts take it");
+        g.player.hurt_timer = 0.0;
+        g.hurt_ufo(0.3);
+        g.player.hurt_timer = 0.0;
+        g.hurt_ufo(0.3);
+        for _ in 0..10 {
+            tick(&mut g, &Input::default()); // (a short hit-stop first)
+        }
+        assert_eq!(g.mode, Mode::GameOver);
+    }
+
+    #[test]
+    fn a_bolt_flying_at_you_actually_hits() {
+        let mut g = sky_arena();
+        let c = g.ufo.centre();
+        g.bolts.push(Bolt { pos: c + Vec3::new(20.0, 0.0, 0.0), vel: Vec3::new(-34.0, 0.0, 0.0), ttl: 4.0, dmg: 0.4 });
+        for _ in 0..60 {
+            tick(&mut g, &Input::default());
+        }
+        assert!(g.bolts.is_empty());
+        assert!(g.ufo_shield < 0.7, "shield {}", g.ufo_shield);
+    }
+
+    #[test]
+    fn shield_recharges_after_a_quiet_spell_and_pickups_repair() {
+        let mut g = sky_arena();
+        g.hurt_ufo(0.5);
+        assert!((g.ufo_shield - 0.5).abs() < 1e-3);
+        for _ in 0..(6 * 60) {
+            tick(&mut g, &Input::default());
+        }
+        assert!(g.ufo_shield > 0.6, "recharged to {}", g.ufo_shield);
+        g.player.health = 1;
+        g.ufo_shield = 0.1;
+        g.pickups.push(Pickup { pos: g.ufo.centre(), kind: PickupKind::Repair, ttl: 10.0 });
+        g.pickups.push(Pickup { pos: g.ufo.centre(), kind: PickupKind::Ammo, ttl: 10.0 });
+        g.missiles = 0.0;
+        tick(&mut g, &Input::default());
+        assert_eq!((g.player.health, g.ufo_shield), (2, 1.0));
+        assert!(g.missiles >= 3.0);
+        assert!(g.pickups.is_empty());
+    }
+
+    #[test]
+    fn a_big_kill_freezes_the_game_for_a_blink() {
+        let mut g = sky_arena();
+        raider_at(&mut g, Kind::Heavy, 30.0);
+        g.saucers[0].hp = 1.0;
+        g.ufo.yaw = 0.0;
+        g.ufo.pitch = 0.0;
+        fire(&mut g);
+        assert_eq!(g.saucers_down, 1);
+        let t = g.run_time;
+        tick(&mut g, &Input::default());
+        assert_eq!(g.run_time, t, "hit-stop holds the clock");
+        for _ in 0..10 {
+            tick(&mut g, &Input::default());
+        }
+        assert!(g.run_time > t);
+    }
+
+    #[test]
+    fn finishing_a_run_records_a_new_best_once() {
+        let mut g = arena();
+        g.save.high_score = 50;
+        g.score = 120;
+        g.best_combo = 3;
+        g.saucers_down = 4;
+        g.finish_run();
+        assert!(g.new_best);
+        assert_eq!((g.save.high_score, g.save.best_combo, g.save.total_saucers, g.save.runs), (120, 3, 4, 1));
+        g.score = 10;
+        g.finish_run();
+        assert_eq!(g.save.runs, 1, "only counted once");
     }
 }

@@ -10,8 +10,8 @@ use crate::car::{self, Car};
 use crate::math::{Color, Mat3, Vec2, Vec3};
 use crate::platform::{self as p, Mat};
 use crate::player::Player;
-use crate::ufo::{self, Ufo};
-use crate::state::{CamView, Game, Mode, LASER_RANGE, LASER_TTL};
+use crate::ufo::{self, Kind, Ufo};
+use crate::state::{CamView, Game, Mode, PickupKind, Weapon, LASER_RANGE, LASER_TTL, MAX_MISSILES};
 use crate::world::{self, neon, Building, Prop, PropKind, World};
 use crate::zombies::{ZState, Zombie};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -53,6 +53,37 @@ pub fn draw(game: &Game) {
     }
     if !game.flying {
         draw_ufo(&game.ufo, t, true);
+    }
+    for b in &game.bolts {
+        let tail = b.pos - b.vel * 0.06;
+        beam(tail, b.pos, 0.35, Color::rgb(1.0, 0.35, 0.2));
+        p::draw_ball(b.pos, 0.55, Color::rgb(1.0, 0.85, 0.5));
+    }
+    for rk in &game.rockets {
+        let tail = rk.pos - rk.vel.norm() * 2.2;
+        beam(tail, rk.pos, 0.35, Color::rgb(0.95, 0.95, 1.0));
+        p::draw_ball(tail, 0.5 + 0.2 * (t * 40.0).sin().abs(), Color::rgb(1.0, 0.6, 0.15));
+    }
+    for pk in &game.pickups {
+        let bob = (t * 2.5 + pk.pos.x).sin() * 0.4;
+        let c = pk.pos + Vec3::new(0.0, bob, 0.0);
+        let m = Mat3::from_yaw(t * 2.0);
+        if pk.ttl < 5.0 && (t * 8.0).sin() < 0.0 {
+            continue; // blink when about to vanish
+        }
+        match pk.kind {
+            // A green plus sign.
+            PickupKind::Repair => {
+                let col = Color::rgb(0.3, 1.0, 0.45);
+                p::draw_box(c, Vec3::new(3.6, 1.2, 1.2), &m, col, Mat::Glow);
+                p::draw_box(c, Vec3::new(1.2, 3.6, 1.2), &m, col, Mat::Glow);
+            }
+            // A yellow missile crate with a white nose.
+            PickupKind::Ammo => {
+                p::draw_box(c, Vec3::new(1.6, 1.6, 4.0), &m, Color::rgb(1.0, 0.8, 0.2), Mat::Glow);
+                p::draw_box(c + m.mul_vec(Vec3::new(0.0, 0.0, 2.3)), Vec3::new(0.8, 0.8, 0.8), &m, WHITE, Mat::Glow);
+            }
+        }
     }
     for b in &game.booms {
         draw_boom(b, t);
@@ -585,6 +616,15 @@ fn draw_ufo(u: &Ufo, t: f32, parked: bool) {
     let dark = Color::rgb(0.08, 0.08, 0.12);
 
     blob(Vec3::new(0.0, 0.0, 0.0), Vec3::new(ufo::RADIUS, 0.55, ufo::RADIUS), hull, Mat::Lit);
+    match u.kind {
+        Kind::Heavy if u.free => blob(Vec3::new(0.0, 0.1, 0.0), Vec3::new(ufo::RADIUS * 1.25, 0.28, ufo::RADIUS * 1.25), dark, Mat::Lit),
+        Kind::Hunter if u.free => {
+            for s in [-1.0f32, 1.0] {
+                put(Vec3::new(0.0, 0.3, s * 2.2), Vec3::new(2.4, 0.15, 0.9), Color::rgb(1.0, 0.2, 0.1), Mat::Glow);
+            }
+        }
+        _ => {}
+    }
     blob(Vec3::new(0.0, -0.25, 0.0), Vec3::new(1.5, 0.35, 1.5), dark, Mat::Lit);
     blob(Vec3::new(0.0, 0.45, 0.0), Vec3::new(1.15, 0.8, 1.15), Color::rgb(0.45, 0.9, 1.0), Mat::Glow);
     blob(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.8, 0.5, 0.8), Color::rgb(0.9, 1.0, 1.0), Mat::Glow);
@@ -615,8 +655,8 @@ fn draw_ufo(u: &Ufo, t: f32, parked: bool) {
 
 fn draw_boom(b: &crate::state::Boom, _t: f32) {
     let k = 1.0 - (b.ttl / crate::state::BOOM_TTL).clamp(0.0, 1.0);
-    p::draw_ball(b.pos, 0.8 + 3.5 * k, Color::rgb(1.0, 0.55, 0.15).scale(1.0 - 0.6 * k));
-    p::draw_ball(b.pos, 0.4 + 2.0 * k, Color::rgb(1.0, 0.95, 0.6));
+    p::draw_ball(b.pos, (0.8 + 3.5 * k) * b.size, Color::rgb(1.0, 0.55, 0.15).scale(1.0 - 0.6 * k));
+    p::draw_ball(b.pos, (0.4 + 2.0 * k) * b.size, Color::rgb(1.0, 0.95, 0.6));
 }
 
 /// Inside the UFO: a canopy rim, twin cannons that recoil, a targeting
@@ -957,13 +997,23 @@ fn draw_hud(g: &Game) {
     // Kill counter.
     p::draw_rect(12.0 * s, 70.0 * s, 330.0 * s, 32.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.7));
     shadow_text(&format!("ZOMBIES DOWN  {}", g.kills), 20.0 * s, 94.0 * s, 26.0 * s, LIME);
+    let mut row = 106.0;
     if g.saucers_down > 0 || g.flying {
-        p::draw_rect(12.0 * s, 106.0 * s, 330.0 * s, 32.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.7));
-        shadow_text(&format!("SAUCERS DOWN  {}", g.saucers_down), 20.0 * s, 130.0 * s, 26.0 * s, neon(1));
-        p::draw_rect(12.0 * s, 142.0 * s, 330.0 * s, 32.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.7));
-        let combo = if g.combo > 1 && g.combo_timer > 0.0 { format!("  x{}", g.combo) } else { String::new() };
-        shadow_text(&format!("SCORE  {}{}", g.score, combo), 20.0 * s, 166.0 * s, 26.0 * s, YELLOW);
+        p::draw_rect(12.0 * s, row * s, 330.0 * s, 32.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.7));
+        shadow_text(&format!("SAUCERS DOWN  {}", g.saucers_down), 20.0 * s, (row + 24.0) * s, 26.0 * s, neon(1));
+        row += 36.0;
     }
+    p::draw_rect(12.0 * s, row * s, 330.0 * s, 32.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.7));
+    let combo = if g.combo > 1 && g.combo_timer > 0.0 { format!("  x{}", g.combo) } else { String::new() };
+    shadow_text(&format!("SCORE  {}{}", g.score, combo), 20.0 * s, (row + 24.0) * s, 26.0 * s, YELLOW);
+    if g.combo > 1 && g.combo_timer > 0.0 {
+        // Time left to chain the next kill.
+        p::draw_rect(12.0 * s, (row + 33.0) * s, 330.0 * s * (g.combo_timer / 3.0).clamp(0.0, 1.0), 4.0 * s, neon(0));
+    }
+    if g.flying {
+        draw_flight_hud(g);
+    }
+    draw_hit_marker(g);
     // Co-pilot AI status while the UFO is steering around a saucer.
     if g.flying && g.ufo.avoiding > 0.1 {
         let k = pulse(g.anim_time, 12.0, 0.0);
@@ -1032,7 +1082,7 @@ fn draw_hud(g: &Game) {
 
     // Toast message and interaction prompt.
     if let Some((msg, _)) = &g.toast {
-        shadow_text_c(msg, cx, 86.0 * s, 26.0 * s, YELLOW);
+        shadow_text_c(msg, cx, sz.y * 0.27, 26.0 * s, YELLOW);
     }
     if g.drive.is_none() && !g.flying {
         if let Some(pr) = &g.prompt {
@@ -1055,6 +1105,145 @@ fn draw_hud(g: &Game) {
     }
     if g.drive.is_some() {
         shadow_text("F: get out", sz.x - 170.0 * s, sz.y - 62.0 * s, 24.0 * s, WHITE);
+    }
+}
+
+/// Everything extra the UFO shows: shield, weapons, radar, off-screen markers, enemy health.
+fn draw_flight_hud(g: &Game) {
+    let s = ui_scale();
+    let sz = p::screen_size();
+    let cx = sz.x * 0.5;
+    let u = &g.ufo;
+
+    // Shield flash (cyan) when a bolt hits the shield.
+    if g.shield_flash > 0.0 && g.ufo_shield > 0.0 {
+        p::draw_rect(0.0, 0.0, sz.x, sz.y, Color::rgba(0.2, 0.8, 1.0, (g.shield_flash * 0.5).min(0.2)));
+    }
+    // Shield bar above the turbo gauge.
+    let (bx, bw, bh) = (20.0 * s, 280.0 * s, 24.0 * s);
+    let by = sz.y - 150.0 * s - 36.0 * s;
+    let low = g.ufo_shield < 0.3;
+    let col = if g.ufo_shield <= 0.0 { RED } else if low { Color::rgb(1.0, 0.7, 0.2) } else { Color::rgb(0.25, 0.85, 1.0) };
+    gauge(bx, by, bw, bh, g.ufo_shield, col, if g.ufo_shield <= 0.0 { "SHIELD DOWN!" } else { "SHIELD" }, s);
+
+    // Weapon selector (bottom centre).
+    let (w, h, gap) = (150.0 * s, 46.0 * s, 10.0 * s);
+    let x0 = cx - (3.0 * w + 2.0 * gap) * 0.5;
+    for (i, wp) in Weapon::ALL.iter().enumerate() {
+        let x = x0 + i as f32 * (w + gap);
+        let y = sz.y - 70.0 * s;
+        let on = *wp == g.weapon;
+        p::draw_rect(x - 2.0, y - 2.0, w + 4.0, h + 4.0, if on { YELLOW } else { Color::rgba(0.3, 0.3, 0.4, 0.6) });
+        p::draw_rect(x, y, w, h, Color::rgba(0.05, 0.0, 0.12, 0.85));
+        let label = if *wp == Weapon::Missiles { format!("{} {} x{}", i + 1, wp.name(), g.missiles.floor() as u32) } else { format!("{} {}", i + 1, wp.name()) };
+        let c = if on { WHITE } else { Color::rgb(0.6, 0.6, 0.7) };
+        let tw = p::text_width(&label, 19.0 * s);
+        p::draw_text(&label, x + (w - tw) * 0.5, y + 30.0 * s, 19.0 * s, c);
+        if *wp == Weapon::Missiles {
+            p::draw_rect(x, y + h - 5.0 * s, w * (g.missiles / MAX_MISSILES).clamp(0.0, 1.0), 5.0 * s, neon(2));
+        }
+    }
+
+    // Radar: heading up, 220 m range.
+    let range = 220.0;
+    let r = 92.0 * s;
+    let (rx, ry) = (sz.x - 128.0 * s, sz.y - 210.0 * s);
+    p::draw_circle(rx, ry, r, Color::rgba(0.02, 0.02, 0.1, 0.72));
+    p::draw_ring(rx, ry, r, 2.0, Color::rgba(0.4, 0.9, 1.0, 0.7));
+    p::draw_ring(rx, ry, r * 0.5, 1.0, Color::rgba(0.4, 0.9, 1.0, 0.3));
+    let fwd = Vec2::from_yaw(u.yaw);
+    let right = fwd.right_of();
+    let blip = |pos: Vec2| -> Option<(f32, f32)> {
+        let rel = pos - u.pos;
+        let (x, f) = (rel.dot(right), rel.dot(fwd));
+        let d = (x * x + f * f).sqrt();
+        if d > range {
+            return None;
+        }
+        Some((rx + x / range * r, ry - f / range * r))
+    };
+    for pk in &g.pickups {
+        if let Some((x, y)) = blip(Vec2::new(pk.pos.x, pk.pos.z)) {
+            let c = if pk.kind == PickupKind::Repair { Color::rgb(0.3, 1.0, 0.45) } else { YELLOW };
+            p::draw_rect(x - 3.0 * s, y - 3.0 * s, 6.0 * s, 6.0 * s, c);
+        }
+    }
+    for b in &g.bolts {
+        if let Some((x, y)) = blip(Vec2::new(b.pos.x, b.pos.z)) {
+            p::draw_circle(x, y, 1.8 * s, Color::rgb(1.0, 0.5, 0.2));
+        }
+    }
+    for e in g.saucers.iter().filter(|e| e.alive) {
+        if let Some((x, y)) = blip(e.pos) {
+            let dy = e.y - u.y;
+            let size = if e.free { 4.0 } else { 3.0 } * s * if e.kind == Kind::Heavy { 1.5 } else { 1.0 };
+            p::draw_circle(x, y, size, e.color);
+            if dy > 8.0 {
+                p::draw_rect(x - 1.0, y - size - 5.0 * s, 2.0, 5.0 * s, e.color);
+            } else if dy < -8.0 {
+                p::draw_rect(x - 1.0, y + size, 2.0, 5.0 * s, e.color);
+            }
+        }
+    }
+    p::draw_circle(rx, ry, 3.5 * s, WHITE);
+    p::draw_rect(rx - 1.0, ry - 12.0 * s, 2.0, 9.0 * s, WHITE);
+
+    // Off-screen raider markers on an ellipse around the crosshair, plus health bars.
+    let ellipse = Vec2::new(sz.x * 0.42, sz.y * 0.38);
+    let centre = Vec2::new(cx, sz.y * 0.5);
+    let (sp, cp) = u.pitch.sin_cos();
+    let mut near: Vec<&Ufo> = g.saucers.iter().filter(|e| e.alive && e.free && e.pos.dist(u.pos) < 240.0).collect();
+    near.sort_by(|a, b| a.pos.dist(u.pos).partial_cmp(&b.pos.dist(u.pos)).unwrap());
+    for e in near.into_iter().take(10) {
+        let c = e.centre();
+        let on = p::world_to_screen(c).filter(|q| q.x > 0.0 && q.x < sz.x && q.y > 0.0 && q.y < sz.y);
+        if let Some(q) = on {
+            if e.hp < e.max_hp {
+                let d = (c - u.centre()).len();
+                if let Some(top) = p::world_to_screen(c + Vec3::new(0.0, 3.4, 0.0)) {
+                    if d < 160.0 {
+                        let bw = 46.0 * s;
+                        p::draw_rect(top.x - bw * 0.5 - 1.0, top.y - 1.0, bw + 2.0, 7.0 * s, Color::rgba(0.0, 0.0, 0.0, 0.7));
+                        p::draw_rect(top.x - bw * 0.5, top.y, bw * (e.hp / e.max_hp).clamp(0.0, 1.0), 5.0 * s, RED);
+                    }
+                }
+            }
+            let _ = q;
+            continue;
+        }
+        let rel = c - u.centre();
+        let (vx, vf) = (rel.x * right.x + rel.z * right.y, rel.x * fwd.x + rel.z * fwd.y);
+        let up = rel.y * cp - vf * sp;
+        let mut dir = Vec2::new(vx, -up);
+        if dir.len() < 1e-3 {
+            dir = Vec2::new(0.0, 1.0);
+        }
+        let dir = dir.norm();
+        let pos = centre + Vec2::new(dir.x * ellipse.x, dir.y * ellipse.y);
+        let d = rel.len();
+        let size = (7.0 + 9.0 * (1.0 - d / 240.0).clamp(0.0, 1.0)) * s;
+        let a = if d < 60.0 { 0.55 + 0.45 * pulse(g.anim_time, 10.0, 0.0) } else { 0.8 };
+        p::draw_circle(pos.x, pos.y, size + 3.0, Color::rgba(0.0, 0.0, 0.0, 0.6));
+        p::draw_circle(pos.x, pos.y, size, Color::rgba(e.color.r, e.color.g, e.color.b, a));
+    }
+}
+
+/// An X around the crosshair when a shot lands (red when it kills).
+fn draw_hit_marker(g: &Game) {
+    if g.hit_marker <= 0.0 || (g.drive.is_some() && !g.flying) {
+        return;
+    }
+    let s = ui_scale();
+    let sz = p::screen_size();
+    let (cx, cy) = (sz.x * 0.5, sz.y * 0.5);
+    let k = (g.hit_marker / 0.35).clamp(0.0, 1.0);
+    let col = if g.hit_kill { Color::rgba(1.0, 0.2, 0.2, 0.4 + 0.6 * k) } else { Color::rgba(1.0, 1.0, 1.0, 0.4 + 0.6 * k) };
+    let reach = (if g.hit_kill { 22.0 } else { 16.0 } + (1.0 - k) * 6.0) * s;
+    for (sx, sy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        for step in 0..6 {
+            let d = (7.0 * s) + (reach - 7.0 * s) * step as f32 / 5.0;
+            p::draw_rect(cx + sx * d * 0.8 - 1.5 * s, cy + sy * d * 0.8 - 1.5 * s, 3.0 * s, 3.0 * s, col);
+        }
     }
 }
 
@@ -1149,7 +1338,8 @@ fn draw_title(g: &Game) {
         "",
         "W / S  push / brake      A / D or mouse  turn      SPACE  ollie",
         "LEFT CLICK  shoot      E  get in a car (stand next to it)",
-        "F  get out of car      M  music on/off      ESC  pause      R  restart",
+        "F  get out of car      M  sound on/off      ESC  pause      R  restart",
+        "UFO: 1/2/3 or wheel switch weapon      hold click to fire      fly off the map for endless saucers",
     ];
     let mut y = sz.y * 0.56;
     for l in lines {
@@ -1160,6 +1350,9 @@ fn draw_title(g: &Game) {
         shadow_text_c("Click or press ENTER to start", cx, sz.y * 0.88, 38.0 * s, YELLOW);
     }
     shadow_text_c("(Q quits)", cx, sz.y * 0.93, 20.0 * s, Color::rgb(0.7, 0.7, 0.8));
+    if g.save.high_score > 0 {
+        shadow_text_c(&format!("BEST SCORE  {}", g.save.high_score), cx, sz.y * 0.5, 30.0 * s, YELLOW);
+    }
 }
 
 fn draw_pause() {
@@ -1176,8 +1369,8 @@ fn draw_game_over(g: &Game) {
     dim_screen();
     shadow_text_c("GAME OVER", sz.x * 0.5, sz.y * 0.4, 100.0 * s, RED);
     shadow_text_c("The zombies got the clown.", sz.x * 0.5, sz.y * 0.5, 34.0 * s, WHITE);
-    shadow_text_c(&format!("Survived {:.0}s and put down {} zombies", g.run_time, g.kills), sz.x * 0.5, sz.y * 0.57, 26.0 * s, Color::rgb(0.8, 0.8, 0.9));
-    shadow_text_c("Press R to restart", sz.x * 0.5, sz.y * 0.7, 40.0 * s, YELLOW);
+    draw_summary(g, sz.y * 0.57);
+    shadow_text_c("Press R to restart", sz.x * 0.5, sz.y * 0.9, 40.0 * s, YELLOW);
 }
 
 fn draw_win(g: &Game) {
@@ -1188,5 +1381,24 @@ fn draw_win(g: &Game) {
     clown_title("YOU WIN!", sz.x * 0.5, sz.y * 0.36, 110.0 * s, g.anim_time);
     shadow_text_c(&format!("Run time  {:02}:{:05.2}", (secs / 60.0) as u32, secs % 60.0), sz.x * 0.5, sz.y * 0.5, 50.0 * s, neon(1));
     shadow_text_c("The zombies are hauled. The clown rules the Strip.", sz.x * 0.5, sz.y * 0.58, 28.0 * s, WHITE);
-    shadow_text_c("Press R to restart", sz.x * 0.5, sz.y * 0.72, 40.0 * s, YELLOW);
+    draw_summary(g, sz.y * 0.65);
+    shadow_text_c("Press R to restart", sz.x * 0.5, sz.y * 0.92, 40.0 * s, YELLOW);
+}
+
+/// Score, best score and the run's stats, centred, starting at `y`.
+fn draw_summary(g: &Game, y: f32) {
+    let s = ui_scale();
+    let cx = p::screen_size().x * 0.5;
+    let best = if g.new_best { "NEW HIGH SCORE!".to_owned() } else { format!("Best  {}", g.save.high_score) };
+    let col = if g.new_best { neon(0).lerp(YELLOW, pulse(g.anim_time, 6.0, 0.0)) } else { Color::rgb(0.8, 0.8, 0.9) };
+    shadow_text_c(&format!("SCORE  {}", g.score), cx, y, 46.0 * s, YELLOW);
+    shadow_text_c(&best, cx, y + 38.0 * s, 28.0 * s, col);
+    let mins = g.run_time as u32;
+    let lines = [
+        format!("Time {:02}:{:02}    Zombies {}    Saucers {} (open sky {})", mins / 60, mins % 60, g.kills, g.saucers_down, g.sky_kills),
+        format!("Best combo x{} (all time x{})    Runs {}", g.best_combo, g.save.best_combo, g.save.runs),
+    ];
+    for (i, l) in lines.iter().enumerate() {
+        shadow_text_c(l, cx, y + 76.0 * s + i as f32 * 30.0 * s, 24.0 * s, Color::rgb(0.8, 0.8, 0.9));
+    }
 }

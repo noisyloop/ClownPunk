@@ -45,7 +45,21 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             (cd dist && 7z a -tzip "../clownpunk-${{ matrix.name }}.zip" "${{ matrix.exe }}" > /dev/null)
           else
-            (cd dist && zip -9 "../clownpunk-${{ matrix.name }}.zip" "${{ matrix.exe }}")
+            # Linux has no icon inside the executable, so ship the icon plus a script
+            # that adds a menu entry (a .desktop launcher needs absolute paths).
+            cp docs/clown.png dist/clownpunk.png
+            printf '%s\n' \
+              '#!/bin/sh' \
+              '# Adds ClownPunk (with its icon) to your applications menu.' \
+              'DIR="$(cd "$(dirname "$0")" && pwd)"' \
+              'OUT="${XDG_DATA_HOME:-$HOME/.local/share}/applications"' \
+              'mkdir -p "$OUT"' \
+              'printf "[Desktop Entry]\nType=Application\nName=ClownPunk\nComment=Skate, shoot, squash.\nExec=%s/clownpunk\nPath=%s\nIcon=%s/clownpunk.png\nTerminal=false\nCategories=Game;\n" "$DIR" "$DIR" "$DIR" > "$OUT/clownpunk.desktop"' \
+              'chmod +x "$DIR/clownpunk" "$OUT/clownpunk.desktop"' \
+              'echo "Added ClownPunk to your applications menu."' \
+              > dist/install-shortcut.sh
+            chmod +x dist/install-shortcut.sh
+            (cd dist && zip -9 "../clownpunk-${{ matrix.name }}.zip" "${{ matrix.exe }}" clownpunk.png install-shortcut.sh)
           fi
           echo "ASSET=clownpunk-${{ matrix.name }}.zip" >> "$GITHUB_ENV"
 

@@ -13,6 +13,8 @@ mod music;
 mod platform;
 mod player;
 mod render;
+mod save;
+mod sfx;
 mod smoke;
 mod state;
 mod ufo;
@@ -26,6 +28,7 @@ const TICK: f32 = 1.0 / 60.0;
 async fn app() {
     platform::seed_rng();
     platform::start_music(&music::wav_bytes()).await;
+    platform::load_sfx(&sfx::Sfx::ALL.map(sfx::wav_bytes)).await;
     let mut game = Game::new();
     let mut accumulator = 0.0f32;
     let mut input = platform::Input::default();
@@ -50,6 +53,7 @@ async fn app() {
         input.interact |= fresh.interact;
         input.exit_car |= fresh.exit_car;
         input.shoot |= fresh.shoot;
+        input.fire_held = fresh.fire_held;
         input.turbo = fresh.turbo;
         input.up = fresh.up;
         input.down = fresh.down;
@@ -58,6 +62,8 @@ async fn app() {
         input.pause |= fresh.pause;
         input.restart |= fresh.restart;
         input.quit |= fresh.quit;
+        input.weapon = if fresh.weapon != 0 { fresh.weapon } else { input.weapon };
+        input.weapon_step += fresh.weapon_step;
         input.look_dx += fresh.look_dx;
         input.look_dy += fresh.look_dy;
 
@@ -75,6 +81,9 @@ async fn app() {
             accumulator -= TICK;
         }
 
+        for (s, v) in game.sfx.drain(..) {
+            platform::play_sfx(s as usize, v);
+        }
         if game.quit {
             break;
         }
