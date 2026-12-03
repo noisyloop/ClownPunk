@@ -313,7 +313,7 @@ impl World {
                 self.props.push(Prop {
                     kind: PropKind::Palm,
                     pos: road_point(x + 13.0, side * (ROAD_HALF + 3.6)),
-                    yaw: rand_range(0.0, 6.28),
+                    yaw: rand_range(0.0, std::f32::consts::TAU),
                     color: Color::rgb(0.1, 0.65, 0.3),
                 });
             }
@@ -349,6 +349,11 @@ impl World {
                     }
                 }
                 let pos = road_point(ox, z);
+                // On a bend the sideways offset moves the obstacle along x too, and a
+                // van is 5 m long: check where it really ends up, with room for its length.
+                if in_clear_zone(pos.x - 3.0) || in_clear_zone(pos.x + 3.0) {
+                    continue;
+                }
                 let ry = road_yaw(ox);
                 let roll = rand_range(0.0, 1.0);
                 if roll < 0.45 {

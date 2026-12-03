@@ -44,14 +44,14 @@ impl Zombie {
         Zombie {
             pos,
             vel: Vec2::ZERO,
-            yaw: rand_range(0.0, 6.28),
+            yaw: rand_range(0.0, std::f32::consts::TAU),
             state: ZState::Walking,
             dead_t: 0.0,
             recoil: 0.0,
             speed: rand_range(2.4, 3.1), // the skater tops out at 7, so you can outskate them
             aggro,
-            phase: rand_range(0.0, 6.28),
-            wander_dir: rand_range(0.0, 6.28),
+            phase: rand_range(0.0, std::f32::consts::TAU),
+            wander_dir: rand_range(0.0, std::f32::consts::TAU),
             wander_t: 0.0,
             shirt: shirts[(rand_range(0.0, 5.0) as usize) % 5],
         }
@@ -105,7 +105,7 @@ impl Zombie {
             // Idle wander: pick a direction, walk slowly, pick another.
             self.wander_t -= dt;
             if self.wander_t <= 0.0 {
-                self.wander_dir = rand_range(0.0, 6.28);
+                self.wander_dir = rand_range(0.0, std::f32::consts::TAU);
                 self.wander_t = rand_range(2.0, 5.0);
             }
             desired = Vec2::from_yaw(self.wander_dir) * self.speed * 0.35;

@@ -11,3 +11,9 @@ opt-level = 3
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+[lints.clippy]
+# Style lints this codebase deliberately ignores (game maths reads better this way).
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+wrong_self_convention = "allow"

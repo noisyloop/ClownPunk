@@ -271,9 +271,9 @@ struct CamState {
 }
 
 thread_local! {
-    static CAM: RefCell<CamState> = RefCell::new(CamState { pos: Vec3::ZERO, matrix: mq::math::Mat4::IDENTITY });
+    static CAM: RefCell<CamState> = const { RefCell::new(CamState { pos: Vec3::ZERO, matrix: mq::math::Mat4::IDENTITY }) };
     // One reusable mesh so drawing a box doesn't allocate every time.
-    static MESH: RefCell<mq::models::Mesh> = RefCell::new(mq::models::Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None });
+    static MESH: RefCell<mq::models::Mesh> = const { RefCell::new(mq::models::Mesh { vertices: Vec::new(), indices: Vec::new(), texture: None }) };
 }
 
 fn to_mq(c: Color) -> mq::color::Color {

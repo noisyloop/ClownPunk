@@ -720,7 +720,7 @@ impl Game {
         let mut best: Option<(usize, f32)> = None;
         for (ci, c) in self.cars.iter().enumerate() {
             let d = c.pos.dist(pp);
-            if d < ENTER_RANGE && best.map_or(true, |(_, bd)| d < bd) {
+            if d < ENTER_RANGE && best.is_none_or(|(_, bd)| d < bd) {
                 best = Some((ci, d));
             }
         }
@@ -730,7 +730,7 @@ impl Game {
         match self.zone {
             Zone::Inside(_) => {
                 let at = self.interior.as_ref().map(|i| i.exit_spot());
-                if at.map_or(false, |p| p.dist(pp) < 5.0) {
+                if at.is_some_and(|p| p.dist(pp) < 5.0) {
                     self.prompt = Some("E: Leave the building".to_owned());
                     if input.interact {
                         self.leave_building();
@@ -758,7 +758,7 @@ impl Game {
             }
             Zone::Strip => {}
         }
-        if ufo_d < ENTER_RANGE + 0.8 && best.map_or(true, |(_, bd)| ufo_d < bd) {
+        if ufo_d < ENTER_RANGE + 0.8 && best.is_none_or(|(_, bd)| ufo_d < bd) {
             self.prompt = Some("E: Board the UFO and fly".to_owned());
             if input.interact {
                 self.enter_ufo();
@@ -1164,7 +1164,7 @@ impl Game {
             for u in self.saucers.iter().filter(|u| u.alive) {
                 let d = u.centre() - r.pos;
                 let dist = d.len();
-                if dist < 130.0 && d.dot(fwd) / dist.max(1e-3) > 0.35 && best.map_or(true, |b| dist < b.0) {
+                if dist < 130.0 && d.dot(fwd) / dist.max(1e-3) > 0.35 && best.is_none_or(|b| dist < b.0) {
                     best = Some((dist, u.centre()));
                 }
             }
@@ -1494,7 +1494,7 @@ impl Game {
                     continue;
                 }
                 let d = z.pos.dist(apos);
-                if d < allies::AIM_RANGE && best.map_or(true, |(_, bd)| d < bd) {
+                if d < allies::AIM_RANGE && best.is_none_or(|(_, bd)| d < bd) {
                     best = Some((zi, d));
                 }
             }
@@ -1504,7 +1504,7 @@ impl Game {
             };
             let to = Vec3::from_xz(self.zombies[zi].pos, 1.0);
             let dir = (to - from).norm();
-            let blocked = self.world.statics.iter().any(|o| o.ray(from, dir, d).map_or(false, |t| t < d - 0.8));
+            let blocked = self.world.statics.iter().any(|o| o.ray(from, dir, d).is_some_and(|t| t < d - 0.8));
             let a = &mut self.allies[i];
             a.shoot_cd = rand_range(0.8, 1.5);
             if blocked {
@@ -2568,7 +2568,7 @@ mod tests {
         let statics = g.world.statics.len();
         at_door(&mut g, 0);
         tick(&mut g, &Input::default());
-        assert!(g.prompt.as_deref().map_or(false, |p| p.contains("Enter")), "prompt: {:?}", g.prompt);
+        assert!(g.prompt.as_deref().is_some_and(|p| p.contains("Enter")), "prompt: {:?}", g.prompt);
         press_interact(&mut g);
         assert_eq!(g.zone, Zone::Inside(0));
         let it = g.interior.as_ref().unwrap();
@@ -2583,7 +2583,7 @@ mod tests {
         g.player.pos = g.interior.as_ref().unwrap().exit_spot() + Vec2::new(1.0, 0.0);
         g.zombies.clear();
         tick(&mut g, &Input::default());
-        assert!(g.prompt.as_deref().map_or(false, |p| p.contains("Leave")));
+        assert!(g.prompt.as_deref().is_some_and(|p| p.contains("Leave")));
         press_interact(&mut g);
         assert_eq!(g.zone, Zone::Strip);
         assert!(g.interior.is_none());

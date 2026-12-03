@@ -3,7 +3,7 @@
 //!
 //! Frame layout:
 //!   1. 3D pass  : sky, ground, buildings, props, cars, zombies, effects,
-//!                 then the first-person "viewmodel" (hands/board/dashboard)
+//!      then the first-person "viewmodel" (hands/board/dashboard)
 //!   2. 2D pass  : HUD, floating labels, and the menu/overlay screens
 use crate::allies::Ally;
 use crate::car::{self, Car};
@@ -165,7 +165,7 @@ fn pulse(t: f32, speed: f32, phase: f32) -> f32 {
 // ================================================================== sky ===
 
 fn hash01(n: f32) -> f32 {
-    let v = (n * 12.9898).sin() * 43758.5453;
+    let v = (n * 12.9898).sin() * 43_758.547;
     v - v.floor()
 }
 
@@ -1556,7 +1556,7 @@ fn draw_title(g: &Game) {
         "Shoot the zombies, jump in any car, run them over and drive the Strip to the finish!",
         "",
         "W / S  push / brake      A / D or mouse  turn      SPACE  ollie",
-        "LEFT CLICK  shoot      E  get in a car (stand next to it)",
+        "LEFT CLICK  shoot      E  get in a car or go through a door (stand next to it)",
         "F  get out of car      M  sound on/off      ESC  pause      R  restart",
         "UFO: 1/2/3 or wheel switch weapon      hold click to fire      fly off the map for endless saucers",
     ];

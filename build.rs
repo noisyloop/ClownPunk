@@ -41,7 +41,7 @@ fn make_ico(sizes: &[usize]) -> Vec<u8> {
             }
         }
         // AND mask (all zero: alpha channel does the work), rows padded to 32 bits.
-        img.extend(std::iter::repeat(0u8).take(n.div_ceil(32) * 4 * n));
+        img.extend(std::iter::repeat_n(0u8, n.div_ceil(32) * 4 * n));
         images.push(img);
     }
     let mut ico = Vec::new();
