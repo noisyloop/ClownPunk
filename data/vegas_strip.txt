@@ -1,1 +1,0 @@
-# placeholder: replaced by tools/fetch_map.sh (real OpenStreetMap data)

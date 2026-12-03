@@ -21,7 +21,6 @@ use crate::math::{angle_diff, approach, Color, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range, Input};
 use crate::player::{self, Player};
 use crate::save::{self, Save};
-use crate::citymap::{self, MapKind};
 use crate::interior::{self, Interior};
 use crate::sfx::Sfx;
 use crate::ufo::{self, Kind, Neighbour, Ufo};
@@ -206,8 +205,6 @@ pub struct Game {
     /// Wild saucers roaming the lot and the Strip. They avoid each other and you.
     pub saucers: Vec<Ufo>,
     pub saucers_down: u32,
-    /// Which map this run is on (the made-up Strip or the real one).
-    pub map: MapKind,
     pub zone: Zone,
     /// The building you are in (None on the Strip).
     pub interior: Option<Interior>,
@@ -277,22 +274,8 @@ pub struct Game {
 }
 
 impl Game {
-    /// Fresh random run on the made-up Strip (new lot layout, car colours, zombies).
-    #[allow(dead_code)] // the game itself starts via `new_for`; tests use this
+    /// Fresh random run (new lot layout, new car colours, new zombies).
     pub fn new() -> Game {
-        Game::new_for(MapKind::Neon)
-    }
-
-    /// A fresh run on the chosen map (falls back to the made-up Strip if the map is missing).
-    pub fn new_for(kind: MapKind) -> Game {
-        let map = if kind == MapKind::Vegas { citymap::vegas() } else { None };
-        Game::new_on(map)
-    }
-
-    /// A fresh run on exactly this map (None = the made-up Strip).
-    pub fn new_on(map: Option<&'static citymap::CityMap>) -> Game {
-        let kind = if map.is_some() { MapKind::Vegas } else { MapKind::Neon };
-        world::set_active(map);
         let world = World::generate();
         let door_count = world.doors.len();
         let mut g = Game {
@@ -306,7 +289,6 @@ impl Game {
             flying: false,
             saucers: Vec::new(),
             saucers_down: 0,
-            map: kind,
             zone: Zone::Strip,
             interior: None,
             cleared: vec![false; door_count],
@@ -417,7 +399,7 @@ impl Game {
         }
         // Groups of 1-3 shamblers all the way down the Strip, to shoot or run over.
         let mut x = world::STRIP_START + 50.0;
-        while x < world::finish_x() - 40.0 {
+        while x < world::FINISH_X - 40.0 {
             let group = 1 + (rand_range(0.0, 3.0) as usize); // 1..=3
             for _ in 0..group {
                 let gx = x + rand_range(-6.0, 6.0);
@@ -463,7 +445,7 @@ impl Game {
             n += 1;
         }
         let mut x = world::STRIP_START + 60.0;
-        while x < world::finish_x() - 30.0 {
+        while x < world::FINISH_X - 30.0 {
             for _ in 0..2 {
                 place(&mut self.saucers, x + rand_range(-20.0, 20.0), n);
                 n += 1;
@@ -509,12 +491,6 @@ impl Game {
         self.anim_time += dt;
         match self.mode {
             Mode::Title => {
-                if input.map_toggle {
-                    let other = if self.map == MapKind::Neon { MapKind::Vegas } else { MapKind::Neon };
-                    if citymap::available(other) {
-                        *self = Game::new_for(other);
-                    }
-                }
                 if input.confirm {
                     self.start_run();
                 }
@@ -527,7 +503,7 @@ impl Game {
                     self.mode = Mode::Playing;
                 }
                 if input.restart {
-                    *self = Game::new_for(self.map);
+                    *self = Game::new();
                     self.start_run();
                 }
                 if input.quit {
@@ -539,7 +515,7 @@ impl Game {
             }
             Mode::GameOver | Mode::Won => {
                 if input.restart {
-                    *self = Game::new_for(self.map);
+                    *self = Game::new();
                     self.start_run();
                 }
             }
@@ -744,7 +720,7 @@ impl Game {
         let mut best: Option<(usize, f32)> = None;
         for (ci, c) in self.cars.iter().enumerate() {
             let d = c.pos.dist(pp);
-            if d < ENTER_RANGE && best.map_or(true, |(_, bd)| d < bd) {
+            if d < ENTER_RANGE && best.is_none_or(|(_, bd)| d < bd) {
                 best = Some((ci, d));
             }
         }
@@ -754,7 +730,7 @@ impl Game {
         match self.zone {
             Zone::Inside(_) => {
                 let at = self.interior.as_ref().map(|i| i.exit_spot());
-                if at.map_or(false, |p| p.dist(pp) < 5.0) {
+                if at.is_some_and(|p| p.dist(pp) < 5.0) {
                     self.prompt = Some("E: Leave the building".to_owned());
                     if input.interact {
                         self.leave_building();
@@ -782,7 +758,7 @@ impl Game {
             }
             Zone::Strip => {}
         }
-        if ufo_d < ENTER_RANGE + 0.8 && best.map_or(true, |(_, bd)| ufo_d < bd) {
+        if ufo_d < ENTER_RANGE + 0.8 && best.is_none_or(|(_, bd)| ufo_d < bd) {
             self.prompt = Some("E: Board the UFO and fly".to_owned());
             if input.interact {
                 self.enter_ufo();
@@ -992,7 +968,7 @@ impl Game {
             self.say("Too high to get out. Hold C to land first.", 2.0);
         }
         // WIN: fly through the finish arch. Going over it or round it carries on into the open sky.
-        if self.ufo.pos.x >= world::finish_x() && self.ufo.pos.x < world::finish_x() + 30.0 && self.ufo.pos.y.abs() <= 16.0 && self.ufo.y <= 20.0 {
+        if self.ufo.pos.x >= world::FINISH_X && self.ufo.pos.x < world::FINISH_X + 30.0 && self.ufo.pos.y.abs() <= 16.0 && self.ufo.y <= 20.0 {
             self.final_time = self.run_time;
             self.mode = Mode::Won;
             self.finish_run();
@@ -1188,7 +1164,7 @@ impl Game {
             for u in self.saucers.iter().filter(|u| u.alive) {
                 let d = u.centre() - r.pos;
                 let dist = d.len();
-                if dist < 130.0 && d.dot(fwd) / dist.max(1e-3) > 0.35 && best.map_or(true, |b| dist < b.0) {
+                if dist < 130.0 && d.dot(fwd) / dist.max(1e-3) > 0.35 && best.is_none_or(|b| dist < b.0) {
                     best = Some((dist, u.centre()));
                 }
             }
@@ -1363,7 +1339,7 @@ impl Game {
             return;
         }
         // WIN: cross the finish arch in any car.
-        if self.cars[ci].pos.x >= world::finish_x() {
+        if self.cars[ci].pos.x >= world::FINISH_X {
             self.final_time = self.run_time;
             self.mode = Mode::Won;
             self.finish_run();
@@ -1518,7 +1494,7 @@ impl Game {
                     continue;
                 }
                 let d = z.pos.dist(apos);
-                if d < allies::AIM_RANGE && best.map_or(true, |(_, bd)| d < bd) {
+                if d < allies::AIM_RANGE && best.is_none_or(|(_, bd)| d < bd) {
                     best = Some((zi, d));
                 }
             }
@@ -1528,7 +1504,7 @@ impl Game {
             };
             let to = Vec3::from_xz(self.zombies[zi].pos, 1.0);
             let dir = (to - from).norm();
-            let blocked = self.world.statics.iter().any(|o| o.ray(from, dir, d).map_or(false, |t| t < d - 0.8));
+            let blocked = self.world.statics.iter().any(|o| o.ray(from, dir, d).is_some_and(|t| t < d - 0.8));
             let a = &mut self.allies[i];
             a.shoot_cd = rand_range(0.8, 1.5);
             if blocked {
@@ -1766,7 +1742,7 @@ mod tests {
             let strip = g.zombies.iter().filter(|z| z.pos.x > world::STRIP_START).count();
             assert!(strip >= 40, "strip zombies: {strip}");
             // Spread along the whole road, not bunched at the start.
-            let far = g.zombies.iter().filter(|z| z.pos.x > world::finish_x() - 300.0).count();
+            let far = g.zombies.iter().filter(|z| z.pos.x > world::FINISH_X - 300.0).count();
             assert!(far >= 3, "zombies near the finish: {far}");
         }
     }
@@ -1804,7 +1780,7 @@ mod tests {
         g.cars.push(Car::new(Vec2::new(0.0, 3.0), 0.0, Color::rgb(1.0, 0.0, 0.0)));
         press_interact(&mut g);
         assert_eq!(g.drive, Some(0), "empty car, no zombies needed");
-        g.cars[0].pos = Vec2::new(world::finish_x() - 6.0, 0.0);
+        g.cars[0].pos = Vec2::new(world::FINISH_X - 6.0, 0.0);
         g.cars[0].yaw = 0.0;
         g.cars[0].speed = 15.0;
         for _ in 0..120 {
@@ -1920,7 +1896,7 @@ mod tests {
         let mut max_z = 0.0f32;
         let mut max_slope = 0.0f32;
         let mut x = world::STRIP_START;
-        while x < world::finish_x() {
+        while x < world::FINISH_X {
             max_z = max_z.max(world::road_z(x).abs());
             max_slope = max_slope.max(world::road_yaw(x).abs());
             x += 0.5;
@@ -1929,7 +1905,7 @@ mod tests {
         assert!(max_slope < 0.6, "bends must stay drivable, max heading {max_slope}");
         // The lot exit, the finish and every ramp run are dead straight.
         assert_eq!(world::road_z(world::STRIP_START + 10.0), 0.0);
-        assert_eq!(world::road_z(world::finish_x()), 0.0);
+        assert_eq!(world::road_z(world::FINISH_X), 0.0);
         for r in &g_ramps() {
             assert_eq!(world::road_z(r.x0), 0.0);
             assert_eq!(world::road_z(r.x0 + 70.0), 0.0);
@@ -2341,7 +2317,7 @@ mod tests {
     #[test]
     fn flying_over_the_finish_arch_carries_on_but_through_it_wins() {
         let mut g = arena();
-        g.ufo.pos = Vec2::new(world::finish_x() - 2.0, 0.0);
+        g.ufo.pos = Vec2::new(world::FINISH_X - 2.0, 0.0);
         fly(&mut g);
         g.ufo.y = 40.0;
         g.ufo.vel = Vec3::new(20.0, 0.0, 0.0);
@@ -2350,7 +2326,7 @@ mod tests {
         }
         assert_eq!(g.mode, Mode::Playing, "over the arch is not a win");
         let mut g = arena();
-        g.ufo.pos = Vec2::new(world::finish_x() - 2.0, 0.0);
+        g.ufo.pos = Vec2::new(world::FINISH_X - 2.0, 0.0);
         fly(&mut g);
         g.ufo.y = 8.0;
         for _ in 0..120 {
@@ -2570,7 +2546,7 @@ mod tests {
             let lateral = (-40..=40).map(|k| (d.pos - world::road_point(d.pos.x + k as f32, 0.0)).len()).fold(f32::MAX, f32::min);
             assert!(lateral > 16.0 && lateral < 19.0, "door should sit on the sidewalk, lateral {lateral}");
             assert!(d.building < g.world.buildings.len());
-            assert!(d.pos.x > world::STRIP_START && d.pos.x < world::finish_x());
+            assert!(d.pos.x > world::STRIP_START && d.pos.x < world::FINISH_X);
         }
         for t in interior::Theme::ALL {
             assert!(doors.iter().any(|d| d.theme == t), "no {t:?} door");
@@ -2592,7 +2568,7 @@ mod tests {
         let statics = g.world.statics.len();
         at_door(&mut g, 0);
         tick(&mut g, &Input::default());
-        assert!(g.prompt.as_deref().map_or(false, |p| p.contains("Enter")), "prompt: {:?}", g.prompt);
+        assert!(g.prompt.as_deref().is_some_and(|p| p.contains("Enter")), "prompt: {:?}", g.prompt);
         press_interact(&mut g);
         assert_eq!(g.zone, Zone::Inside(0));
         let it = g.interior.as_ref().unwrap();
@@ -2607,7 +2583,7 @@ mod tests {
         g.player.pos = g.interior.as_ref().unwrap().exit_spot() + Vec2::new(1.0, 0.0);
         g.zombies.clear();
         tick(&mut g, &Input::default());
-        assert!(g.prompt.as_deref().map_or(false, |p| p.contains("Leave")));
+        assert!(g.prompt.as_deref().is_some_and(|p| p.contains("Leave")));
         press_interact(&mut g);
         assert_eq!(g.zone, Zone::Strip);
         assert!(g.interior.is_none());
@@ -2654,102 +2630,5 @@ mod tests {
         }
         let half = g.interior.as_ref().unwrap().half;
         assert!(g.player.pos.x > it_centre.x - half.x - 0.5, "stayed inside, x {}", g.player.pos.x);
-    }
-
-    // ------------------------------------------------------- real map ---
-
-    /// A made-up "real" map: a 3 km road that swings 30 m, with big named buildings at
-    /// various setbacks on both sides. Stands in for data from OpenStreetMap.
-    fn synthetic_map() -> &'static citymap::CityMap {
-        use citymap::{CityMap, MapBuilding};
-        let n = 400;
-        let road: Vec<f32> = (0..n).map(|k| 30.0 * (k as f32 * citymap::STEP / 900.0).sin()).collect();
-        let mut buildings = Vec::new();
-        let mut x = 150.0f32;
-        let mut i = 0;
-        while x < 3000.0 {
-            for side in [-1.0f32, 1.0] {
-                let (w, d) = (60.0 + (i % 3) as f32 * 20.0, 50.0 + (i % 4) as f32 * 15.0);
-                let setback = 40.0 + (i % 5) as f32 * 25.0;
-                let rz = 30.0 * ((x - world::STRIP_START) / 900.0).sin();
-                buildings.push(MapBuilding {
-                    cx: x,
-                    cz: rz + side * (setback + d * 0.5),
-                    w,
-                    d,
-                    yaw: 0.3 * (i % 3) as f32, // not aligned with the road
-                    h: 40.0,
-                    name: if i % 2 == 0 { Some("TEST RESORT") } else { None },
-                });
-                i += 1;
-            }
-            x += 70.0;
-        }
-        Box::leak(Box::new(CityMap { title: "TEST", len: 3000.0, road, buildings }))
-    }
-
-    #[test]
-    fn a_real_map_drives_the_road_buildings_doors_and_ramps() {
-        let m = synthetic_map();
-        let g = Game::new_on(Some(m));
-        assert_eq!(g.map, MapKind::Vegas);
-        assert_eq!(world::finish_x(), world::STRIP_START + 3000.0);
-        for x in [100.0, 700.0, 1500.0, 2500.0] {
-            assert!((world::road_z(x) - m.road_z(x)).abs() < 1e-4, "road follows the map at {x}");
-        }
-        assert!(g.world.buildings.len() >= m.buildings.len() + 3, "every map building is placed, plus the lot's backdrop");
-        // Every facade looks toward the road.
-        for b in g.world.buildings.iter().filter(|b| b.pos.x > 100.0) {
-            let to_road = Vec2::new(0.0, world::road_z(b.pos.x) - b.pos.y).norm();
-            assert!(b.front.x * to_road.x + b.front.y * to_road.y > 0.6, "facade faces away at {:?}", b.pos);
-        }
-        // Named, big buildings get doors on the sidewalk; names come from the map.
-        assert!(g.world.doors.len() >= 5, "doors {}", g.world.doors.len());
-        for d in &g.world.doors {
-            assert_eq!(d.name, "TEST RESORT");
-            let lateral = (-40..=40).map(|k| (d.pos - world::road_point(d.pos.x + k as f32, 0.0)).len()).fold(f32::MAX, f32::min);
-            assert!(lateral > 16.0 && lateral < 19.0, "lateral {lateral}");
-        }
-        // Ramps sit on the road, wherever it is.
-        assert!(!g.world.ramps.is_empty());
-        for r in &g.world.ramps {
-            assert!((r.z0 - world::road_z(r.x0 + 8.0)).abs() < 1e-3);
-            assert!(g.world.ground_height(Vec2::new(r.x0 + r.len - 1.0, r.z0)) > 1.0, "ramp is solid on the road");
-            assert_eq!(g.world.ground_height(Vec2::new(r.x0 + r.len - 1.0, r.z0 + 20.0)), 0.0);
-        }
-    }
-
-    #[test]
-    fn autopilot_can_drive_a_whole_real_map_to_the_finish() {
-        let m = synthetic_map();
-        let mut g = Game::new_on(Some(m));
-        g.mode = Mode::Playing;
-        g.world.statics.clear();
-        g.zombies.clear();
-        g.cars.clear();
-        g.allies.clear();
-        g.saucers.clear();
-        let start = Vec2::new(world::STRIP_START + 5.0, world::road_z(world::STRIP_START + 5.0));
-        g.cars.push(Car::new(start, world::road_yaw(start.x), Color::rgb(1.0, 0.0, 0.0)));
-        g.drive = Some(0);
-        g.player.pos = start;
-        let ramps = g.world.ramps.len();
-        let (mut flights, mut was_air, mut max_off) = (0, false, 0.0f32);
-        for _ in 0..(60 * 300) {
-            let inp = autopilot(&g.cars[0], g.cars[0].turbo > 0.3);
-            tick(&mut g, &inp);
-            let c = &g.cars[0];
-            max_off = max_off.max((c.pos.y - world::road_z(c.pos.x)).abs());
-            if c.airborne && !was_air {
-                flights += 1;
-            }
-            was_air = c.airborne;
-            if g.mode == Mode::Won {
-                break;
-            }
-        }
-        assert_eq!(g.mode, Mode::Won, "never reached the finish (x={})", g.cars[0].pos.x);
-        assert!(max_off < world::ROAD_HALF, "stayed on the road, max offset {max_off}");
-        assert_eq!(flights, ramps, "one flight per ramp");
     }
 }

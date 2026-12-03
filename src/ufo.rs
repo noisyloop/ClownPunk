@@ -160,7 +160,7 @@ impl Ufo {
     /// A wild saucer that roams around `home_x` along the road.
     pub fn wild(home_x: f32, color: Color) -> Ufo {
         let pos = random_spot(home_x);
-        let mut u = Ufo::new(pos, rand_range(0.0, 6.28), rand_range(6.0, 16.0), color);
+        let mut u = Ufo::new(pos, rand_range(0.0, std::f32::consts::TAU), rand_range(6.0, 16.0), color);
         u.home_x = home_x;
         u.target = u.pos;
         u
@@ -168,7 +168,7 @@ impl Ufo {
 
     /// An open-sky raider that hunts around `swarm`.
     pub fn raider(kind: Kind, pos: Vec2, y: f32, color: Color) -> Ufo {
-        let mut u = Ufo::new(pos, rand_range(0.0, 6.28), y, color);
+        let mut u = Ufo::new(pos, rand_range(0.0, std::f32::consts::TAU), y, color);
         u.free = true;
         u.swarm = pos;
         u.kind = kind;
@@ -243,7 +243,7 @@ impl Ufo {
         }
         // Boost shoves you forward even with no keys held.
         if self.turbo_on && thrust == 0.0 {
-            flat = flat + fwd;
+            flat += fwd;
         }
         let want = Vec3::new(flat.x * top, rise * MAX_CLIMB, flat.y * top);
         let k = (ACCEL * dt).min(1.0);

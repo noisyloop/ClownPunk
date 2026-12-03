@@ -1,7 +1,7 @@
 //! A tiny plain-text save file: best score and lifetime stats.
 //!
-//! Lives in `$CLOWNPUNK_SAVE` if set, else `$XDG_DATA_HOME/clownpunk/save.txt`,
-//! `~/.local/share/clownpunk/save.txt` or `%APPDATA%\clownpunk\save.txt`.
+//! Lives in `$CLOWNPUNK_SAVE` if set, else `$XDG_DATA_HOME/clownpunk/save.txt`
+//! or `~/.local/share/clownpunk/save.txt` (`%APPDATA%\clownpunk\save.txt` on Windows).
 //! One `key=value` per line. Missing or broken files just mean "no save".
 use std::path::PathBuf;
 
@@ -17,9 +17,12 @@ fn path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("CLOWNPUNK_SAVE") {
         return Some(PathBuf::from(p));
     }
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA").map(PathBuf::from)?;
+    #[cfg(not(windows))]
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))?;
     Some(base.join("clownpunk").join("save.txt"))
 }
@@ -49,7 +52,19 @@ pub fn load() -> Save {
     if std::env::var_os("CLOWNPUNK_SAVE").is_none() {
         return Save::default(); // tests never touch the real save
     }
-    path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| parse(&t)).unwrap_or_default()
+    path().map(|p| load_from(&p)).unwrap_or_default()
+}
+
+fn load_from(p: &std::path::Path) -> Save {
+    use std::io::Read;
+    // The save is a few dozen bytes: never read more than a little of whatever is there.
+    let mut text = String::new();
+    let ok = std::fs::File::open(p).is_ok_and(|f| f.take(4096).read_to_string(&mut text).is_ok());
+    if ok {
+        parse(&text)
+    } else {
+        Save::default()
+    }
 }
 
 pub fn store(s: &Save) {
@@ -57,11 +72,23 @@ pub fn store(s: &Save) {
     if std::env::var_os("CLOWNPUNK_SAVE").is_none() {
         return;
     }
-    let Some(p) = path() else { return };
+    if let Some(p) = path() {
+        store_to(&p, s);
+    }
+}
+
+fn store_to(p: &std::path::Path, s: &Save) {
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(p, render(s));
+    // Write a temporary file and rename it over the old one, so a crash mid-write
+    // never leaves a half-written (and therefore wiped) save behind.
+    let mut tmp = p.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    if std::fs::write(&tmp, render(s)).is_ok() && std::fs::rename(&tmp, p).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 #[cfg(test)]
@@ -73,5 +100,18 @@ mod tests {
         let s = Save { high_score: 1234, best_combo: 5, total_saucers: 77, runs: 3 };
         assert_eq!(parse(&render(&s)), s);
         assert_eq!(parse("nonsense\nhigh_score=abc\nruns=2\n"), Save { runs: 2, ..Default::default() });
+    }
+
+    #[test]
+    fn store_replaces_the_file_atomically() {
+        let dir = std::env::temp_dir().join(format!("clownpunk-save-test-{}", std::process::id()));
+        let file = dir.join("save.txt");
+        let s = Save { high_score: 9, best_combo: 2, total_saucers: 4, runs: 1 };
+        store_to(&file, &s);
+        store_to(&file, &Save { runs: 2, ..s });
+        assert_eq!(load_from(&file), Save { runs: 2, ..s });
+        assert!(!dir.join("save.txt.tmp").exists(), "no temp file left behind");
+        assert_eq!(load_from(&dir.join("missing.txt")), Save::default());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

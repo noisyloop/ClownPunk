@@ -7,7 +7,7 @@
 //!   * Waiting  - not recruited yet, just waving at the side of the road
 //!   * Following - on foot, hovering around the leader and shooting zombies
 //!   * Riding   - you are driving: they pile onto the car (trunk, fenders,
-//!                roof) and keep shooting from there
+//!     roof) and keep shooting from there
 //!
 //! The AI is deliberately tiny: steer toward a formation spot around the
 //! leader, and every second or so shoot the nearest zombie in sight.
@@ -71,13 +71,13 @@ impl Ally {
         Ally {
             pos,
             vel: Vec2::ZERO,
-            yaw: rand_range(0.0, 6.28),
+            yaw: rand_range(0.0, std::f32::consts::TAU),
             y: 0.0,
             recruited,
             seat: None,
             shoot_cd: rand_range(0.4, 1.2),
             aim_t: 0.0,
-            phase: rand_range(0.0, 6.28),
+            phase: rand_range(0.0, std::f32::consts::TAU),
             suit: suits[(rand_range(0.0, 6.0) as usize) % 6],
             hair: hairs[(rand_range(0.0, 5.0) as usize) % 5],
         }
