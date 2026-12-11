@@ -14,6 +14,7 @@
 //!   input/controls -> player or car movement -> shooting & interactions ->
 //!   clown laser -> your crew (follow / ride / shoot) ->
 //!   zombie AI -> zombie/player/car contact -> win/lose checks.
+use crate::activity::{Activity, Ctx, Event};
 use crate::allies::{self, Ally};
 use crate::car::{self, Car};
 use crate::collision::Obb;
@@ -71,8 +72,9 @@ pub enum Zone {
     Inside(usize),
 }
 
-/// Reward for clearing a building.
-const VAULT_POINTS: u32 = 500;
+/// Reward for beating a building's activity (the casino vault pays exactly this).
+#[cfg(test)]
+const VAULT_POINTS: u32 = crate::activity::WIN_POINTS;
 /// How close you must stand to a door to use it.
 const DOOR_RANGE: f32 = 6.5;
 
@@ -208,6 +210,8 @@ pub struct Game {
     pub zone: Zone,
     /// The building you are in (None on the Strip).
     pub interior: Option<Interior>,
+    /// The mini-game in the building you are in (None once it's beaten).
+    pub activity: Option<Activity>,
     /// Which doors' buildings are cleared (parallel to `world.doors`).
     pub cleared: Vec<bool>,
     /// Statics count before the interior's boxes were added.
@@ -291,6 +295,7 @@ impl Game {
             saucers_down: 0,
             zone: Zone::Strip,
             interior: None,
+            activity: None,
             cleared: vec![false; door_count],
             base_statics: 0,
             zone_fade: 0.0,
@@ -591,7 +596,7 @@ impl Game {
         self.update_laser(input);
         self.update_allies(dt);
         self.update_zombies(dt);
-        self.check_building_cleared();
+        self.update_activity(dt);
 
         if self.player.health <= 0 {
             self.mode = Mode::GameOver;
@@ -609,7 +614,12 @@ impl Game {
         let gh = self.world.ground_height(self.player.pos);
         self.player.ground_y = approach(self.player.ground_y, gh, 10.0 * dt);
 
-        if input.shoot && self.player.shoot_cd <= 0.0 {
+        if input.shoot && self.activity.as_ref().is_some_and(|a| a.wants_click()) {
+            let (pos, yaw) = (self.player.pos, self.player.yaw);
+            if let Some(a) = &mut self.activity {
+                a.click(pos, yaw);
+            }
+        } else if input.shoot && self.player.shoot_cd <= 0.0 {
             self.fire(&obstacles);
         }
         self.interactions(input);
@@ -650,6 +660,11 @@ impl Game {
                 best = t;
                 hit = Some(i);
             }
+        }
+        // Gallery targets, bells, balloons...
+        if let Some(t) = self.activity.as_mut().and_then(|a| a.ray(origin, dir, best)) {
+            best = t;
+            hit = None;
         }
         let mut saucer_hit = None;
         for (i, u) in self.saucers.iter().enumerate() {
@@ -737,6 +752,15 @@ impl Game {
                     }
                     return;
                 }
+                if let Some(a) = &mut self.activity {
+                    self.prompt = a.prompt(pp);
+                    if input.interact {
+                        a.interact(pp);
+                    }
+                    if self.prompt.is_some() {
+                        return;
+                    }
+                }
             }
             Zone::Strip if !car_close => {
                 let near = self
@@ -806,9 +830,11 @@ impl Game {
                 crate::collision::resolve_circle(&mut pos, 0.8, &self.world.statics[self.base_statics..]);
                 self.zombies.push(Zombie::new(pos, 60.0));
             }
-            self.say(&format!("{}. Clear every zombie to crack the vault!", self.world.doors[di].name), 5.0);
+            let act = Activity::new(theme, &built.solids);
+            self.say(&format!("{}: {}! {}", self.world.doors[di].name, act.title(), act.howto()), 6.0);
+            self.activity = Some(act);
         } else {
-            self.say(&format!("{} (already cleared). E at the exit to leave.", self.world.doors[di].name), 4.0);
+            self.say(&format!("{} (already beaten). E at the exit to leave.", self.world.doors[di].name), 4.0);
         }
         self.interior = Some(it);
         self.zone_fade = 1.0;
@@ -820,6 +846,7 @@ impl Game {
         let Zone::Inside(di) = self.zone else { return };
         self.world.statics.truncate(self.base_statics);
         self.interior = None;
+        self.activity = None;
         self.zone = Zone::Strip;
         self.zombies.retain(|z| z.pos.x < interior::INSIDE_X);
         self.bolts.clear();
@@ -848,21 +875,58 @@ impl Game {
         }
     }
 
-    /// Last zombie down inside a building: the vault opens, once.
-    fn check_building_cleared(&mut self) {
+    /// Tick the building's activity and act on what it reports.
+    fn update_activity(&mut self, dt: f32) {
         let Zone::Inside(di) = self.zone else { return };
-        if self.cleared[di] || self.zombies_inside() > 0 {
+        let zombies_left = self.zombies_inside();
+        let ctx = Ctx { pos: self.player.pos, hop: self.player.hop, dt, zombies_left };
+        let Some(act) = &mut self.activity else { return };
+        act.update(&ctx);
+        let events: Vec<Event> = act.events.drain(..).collect();
+        let title = act.title();
+        for e in events {
+            match e {
+                Event::Sfx(s, v) => self.play(s, v),
+                Event::Popup(pos, text) => self.popups.push(Popup { pos, text, ttl: 0.9 }),
+                Event::Say(text, secs) => self.say(&text, secs),
+                Event::Shake(k) => self.shake = self.shake.max(k),
+                Event::MoveTo(p) => {
+                    self.player.pos = p;
+                    self.player.vel = Vec2::ZERO;
+                    self.player.yaw = 0.0;
+                    self.zone_fade = 0.5;
+                }
+                Event::SpawnZombie(p) => {
+                    let mut pos = p;
+                    crate::collision::resolve_circle(&mut pos, 0.8, &self.world.statics[self.base_statics..]);
+                    self.zombies.push(Zombie::new(pos, 80.0));
+                }
+                Event::ClearZombies => {
+                    for z in self.zombies.iter_mut().filter(|z| z.pos.x > interior::INSIDE_X && z.state == ZState::Walking) {
+                        z.kill(Vec2::ZERO);
+                        self.popups.push(Popup { pos: Vec3::from_xz(z.pos, 2.2), text: "POOF!", ttl: 0.9 });
+                    }
+                }
+                Event::Won(points) => self.pay_out(di, title, points),
+            }
+        }
+    }
+
+    /// A building's activity is beaten: points, a heart, full lasers and missiles. Once per building.
+    fn pay_out(&mut self, di: usize, title: &str, points: u32) {
+        if self.cleared[di] {
             return;
         }
         self.cleared[di] = true;
-        self.score += VAULT_POINTS;
+        self.score += points;
         self.player.health = (self.player.health + 1).min(player::MAX_HEALTH);
         self.laser_charge = 1.0;
         self.missiles = (self.missiles + 3.0).min(MAX_MISSILES);
         self.ufo_shield = 1.0;
         self.play(Sfx::Pickup, 0.9);
         self.play(Sfx::Combo, 0.6);
-        self.say(&format!("VAULT CRACKED! +{VAULT_POINTS} points, a heart, full lasers and missiles."), 5.0);
+        let head = if self.world.doors[di].theme == interior::Theme::Casino { "VAULT CRACKED!".to_owned() } else { format!("{title} BEATEN!") };
+        self.say(&format!("{head} +{points} points, a heart, full lasers and missiles."), 5.0);
     }
 
     // ------------------------------------------------------------ flying ---
@@ -2537,10 +2601,10 @@ mod tests {
     // --------------------------------------------------------- buildings ---
 
     #[test]
-    fn the_strip_has_doors_on_the_sidewalk_in_all_three_themes() {
+    fn the_strip_has_a_door_for_every_activity() {
         let g = Game::new();
         let doors = &g.world.doors;
-        assert!(doors.len() >= 6, "doors: {}", doors.len());
+        assert_eq!(doors.len(), interior::Theme::ALL.len(), "one door per activity");
         for d in doors {
             // True distance to the road's centre line (on a bend the same-x point is further).
             let lateral = (-40..=40).map(|k| (d.pos - world::road_point(d.pos.x + k as f32, 0.0)).len()).fold(f32::MAX, f32::min);
@@ -2549,12 +2613,17 @@ mod tests {
             assert!(d.pos.x > world::STRIP_START && d.pos.x < world::FINISH_X);
         }
         for t in interior::Theme::ALL {
-            assert!(doors.iter().any(|d| d.theme == t), "no {t:?} door");
+            assert_eq!(doors.iter().filter(|d| d.theme == t).count(), 1, "{t:?} doors");
+            assert!(doors.iter().any(|d| d.theme == t && t.names().contains(&d.name)), "{t:?} name");
         }
         for w in doors.windows(2) {
             assert!(w[0].pos.dist(w[1].pos) > 30.0, "doors too close together");
         }
         assert_eq!(g.cleared.len(), doors.len());
+    }
+
+    fn door_of(g: &Game, theme: interior::Theme) -> usize {
+        g.world.doors.iter().position(|d| d.theme == theme).unwrap()
     }
 
     fn at_door(g: &mut Game, di: usize) {
@@ -2566,11 +2635,13 @@ mod tests {
     fn e_at_a_door_goes_inside_and_e_at_the_exit_comes_back() {
         let mut g = arena();
         let statics = g.world.statics.len();
-        at_door(&mut g, 0);
+        let casino = door_of(&g, interior::Theme::Casino);
+        at_door(&mut g, casino);
         tick(&mut g, &Input::default());
         assert!(g.prompt.as_deref().is_some_and(|p| p.contains("Enter")), "prompt: {:?}", g.prompt);
         press_interact(&mut g);
-        assert_eq!(g.zone, Zone::Inside(0));
+        assert_eq!(g.zone, Zone::Inside(casino));
+        assert!(g.activity.is_some());
         let it = g.interior.as_ref().unwrap();
         assert!(g.player.pos.dist(it.entry_spot()) < 1.0);
         assert!(g.world.statics.len() > statics, "interior boxes added");
@@ -2586,9 +2657,9 @@ mod tests {
         assert!(g.prompt.as_deref().is_some_and(|p| p.contains("Leave")));
         press_interact(&mut g);
         assert_eq!(g.zone, Zone::Strip);
-        assert!(g.interior.is_none());
+        assert!(g.interior.is_none() && g.activity.is_none());
         assert_eq!(g.world.statics.len(), statics, "interior boxes removed");
-        let d = &g.world.doors[0];
+        let d = &g.world.doors[casino];
         assert!(g.player.pos.dist(d.pos) < 4.0, "back at the door");
     }
 
@@ -2596,13 +2667,14 @@ mod tests {
     fn clearing_a_building_pays_out_once() {
         let mut g = arena();
         g.player.health = 2;
-        g.enter_building(1);
+        let casino = door_of(&g, interior::Theme::Casino);
+        g.enter_building(casino);
         assert!(g.zombies_inside() > 0);
         for z in g.zombies.iter_mut() {
             z.kill(Vec2::ZERO);
         }
         tick(&mut g, &Input::default());
-        assert!(g.cleared[1]);
+        assert!(g.cleared[casino]);
         assert_eq!((g.score, g.player.health, g.laser_charge), (VAULT_POINTS, 3, 1.0));
         for _ in 0..10 {
             tick(&mut g, &Input::default());
@@ -2610,8 +2682,87 @@ mod tests {
         assert_eq!(g.score, VAULT_POINTS, "only paid once");
         // Going back in finds it empty.
         g.leave_building();
-        g.enter_building(1);
+        g.enter_building(casino);
         assert_eq!(g.zombies_inside(), 0);
+        assert!(g.activity.is_none());
+    }
+
+    #[test]
+    fn every_building_starts_its_own_activity_and_the_exit_stays_clear() {
+        let mut g = arena();
+        for theme in interior::Theme::ALL {
+            let di = door_of(&g, theme);
+            g.enter_building(di);
+            let a = g.activity.as_ref().unwrap();
+            assert_eq!(a.theme, theme);
+            assert_eq!(g.zombies_inside(), theme.zombies());
+            g.leave_building();
+        }
+    }
+
+    #[test]
+    fn the_shooting_gallery_takes_pistol_shots() {
+        let mut g = arena();
+        g.enter_building(door_of(&g, interior::Theme::Arcade));
+        g.player.pos = interior::CENTRE + Vec2::new(2.0, 0.0);
+        // Let the countdown run and the first targets slide in.
+        let mut hits = 0;
+        for _ in 0..(12 * 60) {
+            tick(&mut g, &Input::default());
+            let Some(a) = &g.activity else { break };
+            let crate::activity::St::Gallery { targets, .. } = &a.st else { panic!() };
+            if let Some(tg) = targets.iter().find(|t| t.zombie && t.hit.is_none() && t.z.abs() < 8.0) {
+                let d = crate::activity::target_pos(tg) - g.player.eye();
+                g.player.yaw = d.z.atan2(d.x);
+                g.player.pitch = (d.y / Vec2::new(d.x, d.z).len()).atan();
+                g.player.shoot_cd = 0.0;
+                g.player.sway_t = 0.0;
+                g.player.vel = Vec2::ZERO;
+                let before = g.activity.as_ref().unwrap().count;
+                tick(&mut g, &Input { shoot: true, ..Default::default() });
+                if g.activity.as_ref().unwrap().count > before {
+                    hits += 1;
+                }
+            }
+        }
+        assert!(hits >= 3, "pistol hits on gallery targets: {hits}");
+    }
+
+    #[test]
+    fn bowling_clicks_roll_the_ball_instead_of_shooting() {
+        let mut g = arena();
+        g.enter_building(door_of(&g, interior::Theme::Bowling));
+        for _ in 0..(4 * 60) {
+            tick(&mut g, &Input::default());
+        }
+        g.player.pos = interior::CENTRE + Vec2::new(interior::FOUL_X - 1.5, 0.0);
+        g.player.yaw = 0.0;
+        g.player.vel = Vec2::ZERO;
+        tick(&mut g, &Input { shoot: true, ..Default::default() });
+        assert!(g.tracers.is_empty(), "no pistol shot");
+        let crate::activity::St::Bowling { ball, .. } = &g.activity.as_ref().unwrap().st else { panic!() };
+        assert!(ball.is_some(), "ball rolling");
+        for _ in 0..(5 * 60) {
+            tick(&mut g, &Input::default());
+        }
+        assert!(g.activity.as_ref().unwrap().count >= 5, "pins down: {}", g.activity.as_ref().unwrap().count);
+    }
+
+    #[test]
+    fn beating_an_activity_pays_out() {
+        let mut g = arena();
+        let di = door_of(&g, interior::Theme::SkatePark);
+        g.enter_building(di);
+        for _ in 0..(4 * 60) {
+            tick(&mut g, &Input::default());
+        }
+        let crate::activity::St::Tokens { tokens } = g.activity.as_ref().unwrap().st.clone() else { panic!() };
+        for (p, _) in tokens {
+            g.player.pos = p;
+            tick(&mut g, &Input::default());
+        }
+        assert!(g.cleared[di]);
+        assert!(g.score >= VAULT_POINTS);
     }
 
     #[test]

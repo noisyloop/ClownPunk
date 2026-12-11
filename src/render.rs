@@ -11,7 +11,8 @@ use crate::math::{Color, Mat3, Vec2, Vec3};
 use crate::platform::{self as p, Mat};
 use crate::player::Player;
 use crate::ufo::{self, Kind, Ufo};
-use crate::interior::{FurnKind, Interior, Theme};
+use crate::activity::{self as act, Activity, Phase, St};
+use crate::interior::{self, FurnKind, Interior, Theme};
 use crate::state::{CamView, Game, Mode, PickupKind, Weapon, Zone, LASER_RANGE, LASER_TTL, MAX_MISSILES};
 use crate::world::{self, neon, Building, Prop, PropKind, World};
 use crate::zombies::{ZState, Zombie};
@@ -43,7 +44,10 @@ pub fn draw(game: &Game) {
     draw_props(&game.world, cam.pos, t);
     draw_doors(game, cam.pos, t);
     if let Some(it) = &game.interior {
-        draw_interior(it, t);
+        draw_interior(it, game.activity.as_ref(), t);
+        if let Some(a) = &game.activity {
+            draw_activity(a, t);
+        }
     }
     draw_finish_arch(cam.pos.x, t);
     for (i, c) in game.cars.iter().enumerate() {
@@ -258,7 +262,7 @@ fn draw_doors(g: &Game, cam: Vec3, t: f32) {
 }
 
 /// A whole building interior: floor, walls, ceiling and furniture.
-fn draw_interior(it: &Interior, t: f32) {
+fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
     let c = Vec3::new(it.centre.x, 0.0, it.centre.y);
     let (hx, hz, h) = (it.half.x, it.half.y, it.height);
     let col = neon(it.theme.neon());
@@ -277,18 +281,114 @@ fn draw_interior(it: &Interior, t: f32) {
         }
         Theme::Club => {
             p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.05, 0.03, 0.09), Mat::Lit);
-            // Pulsing dance floor.
-            for ix in 0..8 {
-                for iz in 0..6 {
+            // Pulsing dance floor (dimmer while the dance-off is on, so the lit tile stands out).
+            let dim = if activity.is_some_and(|a| a.phase == Phase::Play) { 0.55 } else { 1.0 };
+            for ix in 0..act::DANCE_NX {
+                for iz in 0..act::DANCE_NZ {
                     let phase = t * 3.0 + ix as f32 * 0.7 + iz as f32 * 1.3;
                     let k = 0.5 + 0.5 * phase.sin();
-                    let tile = neon(((ix + iz) as usize + (t * 1.5) as usize) % 6).scale(0.25 + 0.6 * k);
-                    p::draw_aabb(c + Vec3::new(-14.0 + ix as f32 * 3.5 + 1.75, 0.02, -9.0 + iz as f32 * 3.5 + 1.75), Vec3::new(3.3, 0.06, 3.3), tile, Mat::Glow);
+                    let tile = neon(((ix + iz) as usize + (t * 1.5) as usize) % 6).scale((0.25 + 0.6 * k) * dim);
+                    let l = act::dance_tile_local(ix, iz);
+                    p::draw_aabb(c + Vec3::new(l.x, 0.02, l.y), Vec3::new(3.3, 0.06, 3.3), tile, Mat::Glow);
                 }
             }
         }
+        Theme::Coffee => {
+            // Wooden planks.
+            let mut z = -hz;
+            let mut k = 0;
+            while z < hz {
+                let col = if k % 2 == 0 { Color::rgb(0.36, 0.22, 0.12) } else { Color::rgb(0.30, 0.18, 0.10) };
+                p::draw_aabb(c + Vec3::new(0.0, -0.05, z + 1.0), Vec3::new(hx * 2.0, 0.1, 2.0), col, Mat::Lit);
+                z += 2.0;
+                k += 1;
+            }
+        }
+        Theme::Bowling => {
+            p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.08, 0.05, 0.16), Mat::Lit);
+            let fx = interior::FOUL_X;
+            let len = hx - fx;
+            let lane = |z: f32, ours: bool| {
+                let wood = if ours { Color::rgb(0.75, 0.55, 0.3) } else { Color::rgb(0.55, 0.4, 0.22) };
+                p::draw_aabb(c + Vec3::new(fx + len * 0.5, 0.0, z), Vec3::new(len, 0.06, interior::LANE_HALF * 2.0), wood, Mat::Lit);
+                for s in [-1.0f32, 1.0] {
+                    p::draw_aabb(c + Vec3::new(fx + len * 0.5, -0.02, z + s * (interior::LANE_HALF + 0.35)), Vec3::new(len, 0.04, 0.7), Color::rgb(0.05, 0.05, 0.08), Mat::Lit);
+                }
+                // Aiming arrows.
+                for k in -2..=2 {
+                    p::draw_aabb(c + Vec3::new(fx + 5.0 + (k as f32).abs() * 0.8, 0.04, z + k as f32 * 0.5), Vec3::new(0.5, 0.02, 0.12), neon(1), Mat::Glow);
+                }
+            };
+            lane(0.0, true);
+            for z in [-6.5f32, 6.5, -12.5, 12.5] {
+                lane(z, false);
+                // Dummy pins on the neighbour lanes.
+                for row in 0..4 {
+                    for i in 0..=row {
+                        let pz = z + (i as f32 - row as f32 * 0.5) * 0.62;
+                        draw_pin(Vec3::new(c.x + interior::HEAD_PIN_X + row as f32 * 0.55, 0.0, c.z + pz), 0.0, 0.0);
+                    }
+                }
+            }
+            p::draw_aabb(c + Vec3::new(fx + 0.4, 0.05, 0.0), Vec3::new(0.12, 0.04, hz * 2.0), neon(0), Mat::Glow);
+            // Pin-deck backdrop.
+            p::draw_aabb(c + Vec3::new(hx - 1.5, 2.5, 0.0), Vec3::new(0.3, 3.0, hz * 2.0), Color::rgb(0.03, 0.02, 0.06), Mat::Lit);
+            p::draw_aabb(c + Vec3::new(hx - 1.6, 4.1, 0.0), Vec3::new(0.2, 0.3, hz * 2.0), col.scale(0.8 + 0.2 * pulse(t, 3.0, 0.0)), Mat::Glow);
+        }
+        Theme::SkatePark => checker(c, hx, hz, 4.0, Color::rgb(0.36, 0.36, 0.4), Color::rgb(0.32, 0.32, 0.36)),
+        Theme::Bank => {
+            checker(c, hx, hz, 3.0, Color::rgb(0.75, 0.74, 0.7), Color::rgb(0.55, 0.53, 0.5));
+            // The vault door in the east wall.
+            let m = Mat3 { x: Vec3::new(0.0, 0.0, 1.0), y: Y, z: Vec3::new(-1.0, 0.0, 0.0) };
+            let vc = c + Vec3::new(hx - 0.1, 4.0, 0.0);
+            p::draw_box(vc, Vec3::new(7.5, 7.5, 0.3), &m, Color::rgb(0.6, 0.6, 0.65), Mat::Lit);
+            p::draw_blob(vc + Vec3::new(-0.3, 0.0, 0.0), Vec3::new(0.3, 3.2, 3.2), &Mat3::IDENTITY, Color::rgb(0.75, 0.7, 0.45), Mat::Lit);
+            p::draw_blob(vc + Vec3::new(-0.6, 0.0, 0.0), Vec3::new(0.3, 1.0, 1.0), &Mat3::IDENTITY, Color::rgb(0.4, 0.4, 0.45), Mat::Lit);
+            let spin = Mat3::rot_x(t * 0.8);
+            for k in 0..3 {
+                let r = Mat3::rot_x(k as f32 * PI / 3.0).mul(&spin);
+                p::draw_box(vc + Vec3::new(-0.8, 0.0, 0.0), Vec3::new(0.15, 2.6, 0.2), &r, Color::rgb(0.9, 0.85, 0.5), Mat::Lit);
+            }
+            p::draw_aabb(c + Vec3::new(act::VAULT_X + 0.5, 0.03, 0.0), Vec3::new(0.3, 0.04, hz * 2.0), neon(4).scale(0.6 + 0.4 * pulse(t, 4.0, 0.0)), Mat::Glow);
+        }
+        Theme::Donut => checker(c, hx, hz, 2.0, Color::rgb(0.95, 0.55, 0.7), Color::rgb(0.95, 0.92, 0.9)),
+        Theme::Chapel => {
+            checker(c, hx, hz, 3.0, Color::rgb(0.85, 0.82, 0.86), Color::rgb(0.75, 0.72, 0.8));
+            p::draw_aabb(c + Vec3::new(-1.0, 0.01, 0.0), Vec3::new(hx * 2.0 - 6.0, 0.04, 3.0), Color::rgb(0.7, 0.05, 0.12), Mat::Lit);
+            // Hearts window behind the altar.
+            for (dz, dy) in [(-0.7f32, 0.0f32), (0.7, 0.0), (0.0, -0.9)] {
+                p::draw_ball(c + Vec3::new(hx - 0.2, 8.5 + dy, dz), 0.9, neon(0).scale(0.7 + 0.3 * pulse(t, 2.0, 0.0)));
+            }
+            let flash = match activity.map(|a| &a.st) {
+                Some(St::Bells { flash, .. }) => *flash,
+                _ => [0.0; 4],
+            };
+            for k in 0..4 {
+                draw_bell(act::bell_pos(k), k, flash[k], t);
+            }
+        }
+        Theme::Balloon => checker(c, hx, hz, 2.5, Color::rgb(0.55, 0.85, 0.95), Color::rgb(0.95, 0.95, 0.75)),
+        Theme::Haunted => {
+            checker(c, hx, hz, 3.0, Color::rgb(0.08, 0.12, 0.07), Color::rgb(0.06, 0.09, 0.05));
+            // Ghostly mist puffs drifting along the floor.
+            for k in 0..10 {
+                let x = -hx + ((t * 0.8 + k as f32 * 6.3) % (hx * 2.0));
+                let z = -hz + hash01(k as f32 * 3.1) * hz * 2.0;
+                p::draw_blob(c + Vec3::new(x, 0.3, z), Vec3::new(2.2, 0.35, 1.4), &Mat3::IDENTITY, Color::rgb(0.25, 0.4, 0.3), Mat::Glow);
+            }
+        }
+        Theme::PetShop => checker(c, hx, hz, 2.0, Color::rgb(0.55, 0.75, 0.3), Color::rgb(0.85, 0.75, 0.35)),
         Theme::Arcade => {
             p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.04, 0.03, 0.10), Mat::Lit);
+            // Shooting-gallery rails and a striped backdrop.
+            for r in 0..3 {
+                p::draw_aabb(c + Vec3::new(act::RAIL_X[r], act::RAIL_Y[r] - 1.05, 0.0), Vec3::new(0.25, 0.25, act::RAIL_Z * 2.0 + 2.0), neon(r + 1), Mat::Glow);
+                p::draw_aabb(c + Vec3::new(act::RAIL_X[r] + 0.4, (act::RAIL_Y[r] - 1.05) * 0.5, 0.0), Vec3::new(0.3, act::RAIL_Y[r] - 1.05, act::RAIL_Z * 2.0 + 2.0), Color::rgb(0.12, 0.05, 0.2), Mat::Lit);
+            }
+            for k in 0..10 {
+                let z = -hz + 2.2 + k as f32 * 4.4;
+                p::draw_aabb(c + Vec3::new(hx - 0.1, 5.0, z), Vec3::new(0.1, 10.0, 2.2), if k % 2 == 0 { RED.scale(0.6) } else { WHITE.scale(0.7) }, Mat::Lit);
+            }
             let g = col.scale(0.45);
             let mut x = -hx + 2.0;
             while x < hx {
@@ -390,6 +490,333 @@ fn draw_furniture(f: &crate::interior::Furn, ceiling: f32, t: f32) {
             put(Vec3::new(0.46, 1.25, 0.0), Vec3::new(0.08, 0.7, 0.75), neon(f.col + 2).scale(0.35 + 0.65 * flick), Mat::Glow);
             put(Vec3::new(0.2, 0.85, 0.0), Vec3::new(0.5, 0.08, 0.9), nc.scale(0.6), Mat::Glow);
             put(Vec3::new(0.0, 1.95, 0.0), Vec3::new(0.9, 0.2, 1.0), nc, Mat::Glow);
+        }
+        FurnKind::Rail => {
+            // Posts and a glowing top bar (the bowling ball rolls underneath).
+            let (hx, hz) = (f.half.x, f.half.y);
+            let mut z = -hz + 0.2;
+            while z < hz {
+                put(Vec3::new(0.0, 0.5, z), Vec3::new(0.15, 1.0, 0.15), body, Mat::Lit);
+                z += 3.0;
+            }
+            put(Vec3::new(0.0, 0.98, 0.0), Vec3::new(hx * 2.0, 0.14, hz * 2.0), Color::rgb(0.2, 0.18, 0.28), Mat::Lit);
+            put(Vec3::new(0.0, 1.07, 0.0), Vec3::new(hx * 1.2, 0.04, hz * 2.0), nc, Mat::Glow);
+        }
+        FurnKind::Counter => {
+            let (hx, hz) = (f.half.x, f.half.y);
+            put(Vec3::new(0.0, 0.55, 0.0), Vec3::new(hx * 2.0, 1.1, hz * 2.0), Color::rgb(0.45, 0.28, 0.15), Mat::Lit);
+            put(Vec3::new(0.0, 1.12, 0.0), Vec3::new(hx * 2.0 + 0.2, 0.06, hz * 2.0 + 0.2), Color::rgb(0.9, 0.88, 0.85), Mat::Lit);
+            put(Vec3::new(hx + 0.02, 0.6, 0.0), Vec3::new(0.04, 0.12, hz * 2.0), nc, Mat::Glow);
+            put(Vec3::new(0.0, 1.35, hz - 0.5), Vec3::new(0.5, 0.4, 0.5), Color::rgb(0.2, 0.2, 0.25), Mat::Lit);
+        }
+        FurnKind::Machine => {
+            let col = station_color(f.col);
+            put(Vec3::new(0.0, 0.95, 0.0), Vec3::new(1.2, 1.9, 2.2), Color::rgb(0.6, 0.6, 0.65), Mat::Lit);
+            put(Vec3::new(0.62, 1.3, 0.0), Vec3::new(0.06, 0.8, 1.6), col, Mat::Glow);
+            put(Vec3::new(0.7, 0.75, 0.0), Vec3::new(0.3, 0.1, 0.8), Color::rgb(0.15, 0.15, 0.18), Mat::Lit);
+            put(Vec3::new(0.0, 2.05, 0.0), Vec3::new(1.0, 0.3, 2.0), col.scale(0.8), Mat::Glow);
+        }
+        FurnKind::QuarterPipe => {
+            let hz = f.half.y;
+            let ang = 0.75f32;
+            let len = 3.4;
+            let tilt = m.mul(&Mat3::rot_z(-ang));
+            let mid = Vec3::new(-0.0, len * 0.5 * ang.sin(), 0.0);
+            p::draw_box(base + m.mul_vec(mid), Vec3::new(len, 0.2, hz * 2.0), &tilt, Color::rgb(0.5, 0.5, 0.55), Mat::Lit);
+            put(Vec3::new(-1.3, 1.2, 0.0), Vec3::new(0.6, 2.4, hz * 2.0), Color::rgb(0.25, 0.25, 0.3), Mat::Lit);
+            put(Vec3::new(-1.2, 2.45, 0.0), Vec3::new(0.18, 0.18, hz * 2.0), nc, Mat::Glow);
+        }
+        FurnKind::FunBox => {
+            let (hx, hz) = (f.half.x, f.half.y);
+            put(Vec3::new(0.0, 0.4, 0.0), Vec3::new(hx * 2.0, 0.8, hz * 2.0), Color::rgb(0.3, 0.28, 0.34), Mat::Lit);
+            for s in [-1.0f32, 1.0] {
+                put(Vec3::new(s * hx, 0.82, 0.0), Vec3::new(0.08, 0.08, hz * 2.0), nc, Mat::Glow);
+                put(Vec3::new(0.0, 0.82, s * hz), Vec3::new(hx * 2.0, 0.08, 0.08), nc, Mat::Glow);
+            }
+        }
+        FurnKind::Pew => {
+            let hz = f.half.y;
+            let wood = Color::rgb(0.45, 0.25, 0.12);
+            put(Vec3::new(0.0, 0.45, 0.0), Vec3::new(0.7, 0.12, hz * 2.0), wood, Mat::Lit);
+            put(Vec3::new(-0.3, 0.75, 0.0), Vec3::new(0.12, 0.6, hz * 2.0), wood, Mat::Lit);
+            for s in [-1.0f32, 1.0] {
+                put(Vec3::new(0.0, 0.25, s * (hz - 0.1)), Vec3::new(0.7, 0.5, 0.12), wood.scale(0.8), Mat::Lit);
+                put(Vec3::new(-0.3, 1.1, s * (hz - 0.1)), Vec3::new(0.2, 0.2, 0.2), WHITE, Mat::Lit);
+            }
+        }
+        FurnKind::Altar => {
+            put(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.6, 1.2, 5.0), WHITE, Mat::Lit);
+            put(Vec3::new(0.0, 1.22, 0.0), Vec3::new(1.7, 0.06, 5.1), Color::rgb(0.95, 0.8, 0.3), Mat::Glow);
+            for z in [-2.0f32, -1.0, 1.0, 2.0] {
+                put(Vec3::new(0.0, 1.5, z), Vec3::new(0.12, 0.5, 0.12), WHITE, Mat::Lit);
+                put(Vec3::new(0.0, 1.85 + 0.03 * (t * 9.0 + z).sin(), z), Vec3::new(0.08, 0.16, 0.08), Color::rgb(1.0, 0.7, 0.2), Mat::Glow);
+            }
+        }
+        FurnKind::Desk => {
+            put(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.2, 1.2, 5.0), Color::rgb(0.3, 0.18, 0.1), Mat::Lit);
+            put(Vec3::new(0.0, 1.22, 0.0), Vec3::new(1.25, 0.05, 5.05), nc, Mat::Glow);
+            put(Vec3::new(-0.2, 1.55, 1.2), Vec3::new(0.1, 0.5, 0.8), neon(4).scale(0.7), Mat::Glow);
+        }
+        FurnKind::Display => {
+            let hz = f.half.y;
+            put(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.2, 1.0, hz * 2.0), Color::rgb(0.25, 0.2, 0.3), Mat::Lit);
+            put(Vec3::new(0.0, 1.28, 0.0), Vec3::new(1.2, 0.05, hz * 2.0), Color::rgb(0.6, 0.9, 1.0).scale(0.7), Mat::Glow);
+            let mut z = -hz + 0.6;
+            let mut k = f.col;
+            while z < hz {
+                put(Vec3::new(0.0, 1.1, z), Vec3::new(0.5, 0.3, 0.5), neon(k).lerp(WHITE, 0.2), Mat::Lit);
+                z += 1.0;
+                k += 1;
+            }
+        }
+        FurnKind::Coffin => {
+            put(Vec3::new(0.0, 0.35, 0.0), Vec3::new(2.2, 0.7, 1.0), Color::rgb(0.25, 0.13, 0.08), Mat::Lit);
+            put(Vec3::new(0.15, 0.75, 0.05), Vec3::new(2.0, 0.08, 0.9), Color::rgb(0.32, 0.17, 0.1), Mat::Lit);
+            put(Vec3::new(0.4, 0.8, 0.05), Vec3::new(0.7, 0.03, 0.12), nc.scale(0.6 + 0.4 * pulse(t, 5.0, f.pos.x)), Mat::Glow);
+            put(Vec3::new(0.7, 0.8, 0.05), Vec3::new(0.12, 0.03, 0.4), nc.scale(0.6 + 0.4 * pulse(t, 5.0, f.pos.x)), Mat::Glow);
+        }
+        FurnKind::Tomb => {
+            put(Vec3::new(0.0, 0.65, 0.0), Vec3::new(0.4, 1.3, 1.2), Color::rgb(0.45, 0.45, 0.5), Mat::Lit);
+            p::draw_blob(base + m.mul_vec(Vec3::new(0.0, 1.3, 0.0)), Vec3::new(0.2, 0.3, 0.6), &m, Color::rgb(0.45, 0.45, 0.5), Mat::Lit);
+            put(Vec3::new(0.21, 0.9, 0.0), Vec3::new(0.02, 0.4, 0.1), Color::rgb(0.2, 0.2, 0.25), Mat::Lit);
+            put(Vec3::new(0.21, 1.0, 0.0), Vec3::new(0.02, 0.1, 0.4), Color::rgb(0.2, 0.2, 0.25), Mat::Lit);
+        }
+        FurnKind::Cage => {
+            for (x, z) in [(-0.7f32, -0.7f32), (-0.7, 0.7), (0.7, -0.7), (0.7, 0.7)] {
+                put(Vec3::new(x, 0.8, z), Vec3::new(0.08, 1.6, 0.08), nc, Mat::Glow);
+            }
+            put(Vec3::new(0.0, 1.6, 0.0), Vec3::new(1.6, 0.08, 1.6), nc, Mat::Glow);
+            put(Vec3::new(0.0, 0.05, 0.0), Vec3::new(1.6, 0.1, 1.6), Color::rgb(0.8, 0.7, 0.3), Mat::Lit);
+            for k in 0..4 {
+                let z = -0.45 + k as f32 * 0.3;
+                put(Vec3::new(0.72, 0.8, z), Vec3::new(0.03, 1.5, 0.03), Color::rgb(0.75, 0.75, 0.8), Mat::Lit);
+            }
+        }
+    }
+}
+
+/// A floor of alternating tiles.
+fn checker(c: Vec3, hx: f32, hz: f32, tile: f32, a: Color, b: Color) {
+    let (nx, nz) = ((hx * 2.0 / tile).ceil() as i32, (hz * 2.0 / tile).ceil() as i32);
+    for ix in 0..nx {
+        for iz in 0..nz {
+            let col = if (ix + iz) % 2 == 0 { a } else { b };
+            p::draw_aabb(c + Vec3::new(-hx + (ix as f32 + 0.5) * tile, -0.05, -hz + (iz as f32 + 0.5) * tile), Vec3::new(tile, 0.1, tile), col, Mat::Lit);
+        }
+    }
+}
+
+/// Coffee station colours: espresso, milk, chocolate, whipped cream.
+fn station_color(i: usize) -> Color {
+    [Color::rgb(0.75, 0.45, 0.2), Color::rgb(0.95, 0.95, 1.0), Color::rgb(0.45, 0.25, 0.12), Color::rgb(1.0, 0.6, 0.8)][i % 4]
+}
+
+/// A bowling pin at `at` (its base), knocked over `fall` (0..1) toward `yaw`.
+fn draw_pin(at: Vec3, yaw: f32, fall: f32) {
+    let m = Mat3::from_yaw(yaw).mul(&Mat3::rot_z(-fall * FRAC_PI_2));
+    let put = |y: f32, r: Vec3, col: Color| p::draw_blob(at + m.mul_vec(Vec3::new(0.0, y, 0.0)) + Y * (fall * act::PIN_R), r, &m, col, Mat::Lit);
+    put(0.3, Vec3::new(0.2, 0.32, 0.2), WHITE);
+    put(0.62, Vec3::new(0.11, 0.1, 0.11), RED);
+    put(0.85, Vec3::new(0.13, 0.17, 0.13), WHITE);
+}
+
+fn draw_bell(at: Vec3, k: usize, flash: f32, t: f32) {
+    let col = [Color::rgb(0.95, 0.3, 0.4), Color::rgb(1.0, 0.8, 0.2), Color::rgb(0.3, 0.9, 0.5), Color::rgb(0.3, 0.6, 1.0)][k];
+    let swing = flash * (t * 18.0).sin() * 0.35;
+    let m = Mat3::rot_x(swing);
+    p::draw_aabb(at + Y * 3.4, Vec3::new(0.08, 5.0, 0.08), Color::rgb(0.6, 0.55, 0.4), Mat::Lit);
+    let body = col.lerp(WHITE, flash * 0.6);
+    p::draw_blob(at + m.mul_vec(Vec3::new(0.0, 0.25, 0.0)), Vec3::new(0.7, 0.8, 0.7), &m, body, if flash > 0.05 { Mat::Glow } else { Mat::Lit });
+    p::draw_box(at + m.mul_vec(Vec3::new(0.0, -0.45, 0.0)), Vec3::new(1.7, 0.25, 1.7), &m, body.scale(0.9), Mat::Lit);
+    p::draw_blob(at + m.mul_vec(Vec3::new(0.0, -0.75, 0.0)), Vec3::new(0.22, 0.22, 0.22), &m, Color::rgb(0.3, 0.25, 0.2), Mat::Lit);
+    if flash > 0.05 {
+        p::draw_ball(at, 1.3 + flash * 0.6, col.scale(0.35 * flash));
+    }
+}
+
+/// A little clown standing still (the coffee customer).
+fn draw_customer(at: Vec3, yaw: f32, t: f32) {
+    let m = Mat3::from_yaw(yaw);
+    let part = |c: Vec3, s: Vec3, col: Color| p::draw_blob(at + m.mul_vec(c), s * 0.56, &m, col, Mat::Lit);
+    let tap = (t * 6.0).sin().max(0.0) * 0.05;
+    part(Vec3::new(0.0, 0.4, 0.0), Vec3::new(0.4, 0.8, 0.6), BLUE);
+    part(Vec3::new(0.0, 1.1, 0.0), Vec3::new(0.55, 0.8, 0.8), YELLOW);
+    part(Vec3::new(0.0, 1.5, 0.0), Vec3::new(0.4, 0.14, 0.6), WHITE);
+    part(Vec3::new(0.03, 1.8 + tap, 0.0), Vec3::new(0.46, 0.46, 0.46), WHITE);
+    part(Vec3::new(0.26, 1.77 + tap, 0.0), Vec3::new(0.16, 0.16, 0.16), RED);
+    part(Vec3::new(0.0, 2.05 + tap, 0.0), Vec3::new(0.5, 0.3, 0.6), neon(2));
+}
+
+/// Everything that moves in a building's activity.
+fn draw_activity(a: &Activity, t: f32) {
+    let c = Vec3::new(interior::CENTRE.x, 0.0, interior::CENTRE.y);
+    let at = |v: Vec2, y: f32| Vec3::new(v.x, y, v.y);
+    match &a.st {
+        St::Heist | St::Haunted { .. } => {}
+        St::Dance { tile, beat, beat_len } => {
+            if a.phase != Phase::Play {
+                return;
+            }
+            let l = act::dance_tile_local(tile.0, tile.1);
+            let urgent = (*beat / beat_len).clamp(0.0, 1.0);
+            let col = YELLOW.lerp(RED, 1.0 - urgent).lerp(WHITE, 0.3 * pulse(t, 14.0, 0.0));
+            p::draw_aabb(c + Vec3::new(l.x, 0.06, l.y), Vec3::new(3.4, 0.1, 3.4), col, Mat::Glow);
+            p::draw_aabb(c + Vec3::new(l.x, 5.5, l.y), Vec3::new(0.25 + urgent * 0.6, 11.0, 0.25 + urgent * 0.6), col.scale(0.6), Mat::Glow);
+            // A shrinking frame shows how much of the beat is left.
+            let w = 3.4 * urgent;
+            for s in [-1.0f32, 1.0] {
+                p::draw_aabb(c + Vec3::new(l.x + s * w * 0.5, 0.15, l.y), Vec3::new(0.12, 0.12, w), WHITE, Mat::Glow);
+                p::draw_aabb(c + Vec3::new(l.x, 0.15, l.y + s * w * 0.5), Vec3::new(w, 0.12, 0.12), WHITE, Mat::Glow);
+            }
+        }
+        St::Gallery { targets, .. } => {
+            for tg in targets {
+                let pos = act::target_pos(tg);
+                let k = tg.hit.map_or(1.0, |h| (1.0 - h * 2.5).max(0.05));
+                let base = pos - Y * 0.85;
+                p::draw_aabb(base + Y * (0.4 * k), Vec3::new(0.1, 0.8 * k, 0.1), Color::rgb(0.4, 0.4, 0.45), Mat::Lit);
+                let head = base + Y * (1.2 * k);
+                let m = Mat3::IDENTITY;
+                if tg.zombie {
+                    p::draw_box(head - Y * 0.15 * k, Vec3::new(0.12, 0.9 * k, 1.2), &m, Color::rgb(0.2, 0.55, 0.15), Mat::Lit);
+                    p::draw_blob(head + Y * 0.45 * k, Vec3::new(0.1, 0.5 * k, 0.5), &m, LIME, Mat::Lit);
+                    for s in [-1.0f32, 1.0] {
+                        p::draw_aabb(head + Vec3::new(-0.1, 0.55 * k, s * 0.17), Vec3::new(0.04, 0.12 * k, 0.12), RED, Mat::Glow);
+                    }
+                } else {
+                    p::draw_box(head - Y * 0.15 * k, Vec3::new(0.12, 0.9 * k, 1.2), &m, BLUE, Mat::Lit);
+                    p::draw_blob(head + Y * 0.45 * k, Vec3::new(0.1, 0.5 * k, 0.5), &m, WHITE, Mat::Lit);
+                    p::draw_blob(head + Vec3::new(-0.12, 0.42 * k, 0.0), Vec3::new(0.12, 0.14 * k, 0.14), &m, RED, Mat::Lit);
+                    for s in [-1.0f32, 1.0] {
+                        p::draw_blob(head + Vec3::new(0.0, 0.75 * k, s * 0.35), Vec3::new(0.12, 0.22 * k, 0.22), &m, neon(2), Mat::Lit);
+                    }
+                }
+                // A target ring.
+                if tg.hit.is_none() {
+                    p::draw_aabb(head + Vec3::new(-0.12, 0.05, 0.0), Vec3::new(0.03, 0.3, 0.3), YELLOW, Mat::Glow);
+                }
+            }
+        }
+        St::Barista { order, cup, .. } => {
+            let counter = c + Vec3::new(interior::COFFEE_COUNTER.x, 0.0, interior::COFFEE_COUNTER.y);
+            draw_customer(counter + Vec3::new(1.6, 0.0, 0.0), PI, t);
+            if a.phase != Phase::Play {
+                return;
+            }
+            let steps = act::RECIPES[*order].1;
+            // The cup on the counter, filled in layers.
+            let cup_at = counter + Vec3::new(-0.2, 1.15, -1.0);
+            p::draw_aabb(cup_at + Y * 0.25, Vec3::new(0.4, 0.5, 0.4), WHITE, Mat::Lit);
+            for (i, s) in cup.iter().enumerate() {
+                p::draw_aabb(cup_at + Y * (0.08 + i as f32 * 0.12), Vec3::new(0.42, 0.11, 0.42), station_color(*s), Mat::Lit);
+            }
+            // A light beam over where to go next.
+            let next = if cup.len() < steps.len() { at(act::station_spot(steps[cup.len()]), 0.0) } else { at(act::serve_spot(), 0.0) };
+            let k = 0.5 + 0.5 * pulse(t, 6.0, 0.0);
+            p::draw_aabb(next + Y * 5.0, Vec3::new(0.4, 10.0, 0.4), YELLOW.scale(k), Mat::Glow);
+            p::draw_aabb(next + Y * 0.05, Vec3::new(2.0, 0.05, 2.0), YELLOW.scale(0.4 + 0.4 * k), Mat::Glow);
+        }
+        St::Bowling { ball, pins, .. } => {
+            for pin in pins {
+                let yaw = if pin.down { pin.fall_yaw } else { 0.0 };
+                draw_pin(at(pin.pos, 0.0), yaw, pin.fall);
+            }
+            if let Some(b) = ball {
+                let m = Mat3::from_yaw(b.vel.y.atan2(b.vel.x)).mul(&Mat3::rot_z(-b.spin));
+                p::draw_blob(at(b.pos, act::BALL_R), Vec3::new(act::BALL_R, act::BALL_R, act::BALL_R), &m, Color::rgb(0.2, 0.1, 0.7), Mat::Lit);
+                p::draw_blob(at(b.pos, act::BALL_R) + m.mul_vec(Vec3::new(0.0, act::BALL_R * 0.8, 0.0)), Vec3::new(0.06, 0.06, 0.06), &m, neon(0), Mat::Glow);
+            }
+        }
+        St::Tokens { tokens } => {
+            for (i, (pos, got)) in tokens.iter().enumerate() {
+                if *got {
+                    continue;
+                }
+                let m = Mat3::from_yaw(t * 3.0 + i as f32);
+                let bob = 1.3 + 0.2 * (t * 2.5 + i as f32).sin();
+                p::draw_box(at(*pos, bob), Vec3::new(0.9, 0.9, 0.15), &m, YELLOW, Mat::Glow);
+                p::draw_box(at(*pos, bob), Vec3::new(0.4, 0.4, 0.2), &m, Color::rgb(1.0, 0.55, 0.1), Mat::Glow);
+                p::draw_aabb(at(*pos, 4.0), Vec3::new(0.12, 8.0, 0.12), YELLOW.scale(0.35), Mat::Glow);
+            }
+        }
+        St::Lasers { beams, .. } => {
+            for b in beams {
+                if b.z1 <= b.z0 {
+                    continue;
+                }
+                let (z0, z1) = (c.z + b.z0, c.z + b.z1);
+                let x = c.x + b.x;
+                let ys: &[f32] = if b.low { &[0.35] } else { &[0.35, 1.0, 1.65, 2.3] };
+                let col = if b.on { Color::rgb(1.0, 0.1, 0.15).scale(0.8 + 0.2 * pulse(t, 20.0, b.x)) } else { Color::rgb(0.3, 0.05, 0.08) };
+                let th = if b.on { 0.07 } else { 0.025 };
+                for y in ys {
+                    beam(Vec3::new(x, *y, z0), Vec3::new(x, *y, z1), th, col);
+                }
+                // Emitters on the wall ends.
+                for z in [z0, z1] {
+                    p::draw_aabb(Vec3::new(x, 1.3, z), Vec3::new(0.3, 2.6, 0.3), Color::rgb(0.25, 0.25, 0.3), Mat::Lit);
+                }
+            }
+        }
+        St::Donuts { donuts, .. } => {
+            for d in donuts {
+                // Shadow grows as it falls.
+                let k = (1.0 - d.y / 10.5).clamp(0.1, 1.0);
+                p::draw_aabb(at(d.pos, 0.03), Vec3::new(1.6 * k, 0.02, 1.6 * k), Color::rgb(0.1, 0.05, 0.1), Mat::Lit);
+                let m = Mat3::from_yaw(d.spin);
+                let (dough, icing) = if d.burnt { (Color::rgb(0.12, 0.07, 0.04), Color::rgb(0.05, 0.04, 0.03)) } else { (Color::rgb(0.85, 0.6, 0.3), Color::rgb(1.0, 0.5, 0.75)) };
+                for i in 0..8 {
+                    let ang = i as f32 * TAU / 8.0;
+                    let o = m.mul_vec(Vec3::new(ang.cos() * 0.45, 0.0, ang.sin() * 0.45));
+                    p::draw_blob(at(d.pos, d.y) + o, Vec3::new(0.25, 0.18, 0.25), &m, dough, Mat::Lit);
+                    p::draw_blob(at(d.pos, d.y + 0.1) + o, Vec3::new(0.22, 0.08, 0.22), &m, icing, Mat::Lit);
+                }
+                if d.burnt {
+                    p::draw_ball(at(d.pos, d.y + 0.7 + (t * 3.0).sin() * 0.1), 0.35, Color::rgb(0.25, 0.25, 0.25));
+                } else {
+                    for i in 0..5 {
+                        let ang = i as f32 * 1.3 + d.spin;
+                        p::draw_aabb(at(d.pos, d.y + 0.2) + Vec3::new(ang.cos() * 0.45, 0.0, ang.sin() * 0.45), Vec3::new(0.12, 0.05, 0.05), neon(i), Mat::Glow);
+                    }
+                }
+            }
+        }
+        St::Bells { .. } => {} // drawn with the chapel
+        St::Balloons { balloons, .. } => {
+            for b in balloons {
+                let c3 = act::balloon_pos(b);
+                let col = if b.bomb { Color::rgb(0.08, 0.06, 0.1) } else { neon(b.col).lerp(WHITE, 0.15) };
+                p::draw_blob(c3, Vec3::new(act::BALLOON_R * 0.85, act::BALLOON_R, act::BALLOON_R * 0.85), &Mat3::IDENTITY, col, Mat::Lit);
+                p::draw_blob(c3 + Vec3::new(0.2, 0.3, -0.2), Vec3::new(0.12, 0.18, 0.12), &Mat3::IDENTITY, WHITE.lerp(col, 0.4), Mat::Glow);
+                beam(c3 - Y * act::BALLOON_R, c3 - Y * (act::BALLOON_R + 1.4), 0.02, WHITE);
+                if b.bomb {
+                    // A skull: two eyes.
+                    for s in [-1.0f32, 1.0] {
+                        p::draw_ball(c3 + Vec3::new(-0.62, 0.15, s * 0.22), 0.1, WHITE);
+                    }
+                    p::draw_ball(c3 + Vec3::new(0.0, act::BALLOON_R + 0.1, 0.0), 0.12, Color::rgb(1.0, 0.5, 0.1));
+                }
+            }
+        }
+        St::Chickens { birds } => {
+            for b in birds.iter().filter(|b| !b.caught) {
+                let yaw = if b.vel.len() > 0.2 { b.vel.y.atan2(b.vel.x) } else { 0.0 };
+                let m = Mat3::from_yaw(yaw);
+                let hop = (b.flap.sin().abs()) * 0.15 * (b.vel.len() / 6.0).min(1.0);
+                let o = at(b.pos, hop);
+                let part = |l: Vec3, r: Vec3, col: Color| p::draw_blob(o + m.mul_vec(l), r, &m, col, Mat::Lit);
+                let yel = Color::rgb(1.0, 0.9, 0.3);
+                part(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.4, 0.3, 0.28), yel);
+                part(Vec3::new(0.32, 0.85, 0.0), Vec3::new(0.16, 0.22, 0.14), yel);
+                part(Vec3::new(0.32, 1.08, 0.0), Vec3::new(0.1, 0.08, 0.04), RED);
+                part(Vec3::new(0.5, 0.86, 0.0), Vec3::new(0.1, 0.04, 0.05), Color::rgb(1.0, 0.5, 0.1));
+                let wing = b.flap.sin() * 0.5;
+                for s in [-1.0f32, 1.0] {
+                    let wm = m.mul(&Mat3::rot_x(s * wing));
+                    p::draw_blob(o + m.mul_vec(Vec3::new(-0.05, 0.55, s * 0.28)), Vec3::new(0.25, 0.08, 0.18), &wm, yel.scale(0.9), Mat::Lit);
+                    part(Vec3::new(0.0, 0.12, s * 0.1), Vec3::new(0.03, 0.15, 0.03), Color::rgb(1.0, 0.5, 0.1));
+                }
+            }
         }
     }
 }
@@ -1130,10 +1557,9 @@ fn gauge(x: f32, y: f32, w: f32, h: f32, frac: f32, col: Color, label: &str, s: 
 fn objective(g: &Game) -> String {
     if let (Zone::Inside(di), Some(_)) = (g.zone, &g.interior) {
         let name = g.world.doors[di].name;
-        return if g.cleared[di] {
-            format!("{name}: VAULT CRACKED. E at the exit door to leave")
-        } else {
-            format!("{name}: {} zombies left. Clear them to crack the vault!", g.zombies_inside())
+        return match &g.activity {
+            Some(a) if !g.cleared[di] => format!("{name}: {}", a.title()),
+            _ => format!("{name}: BEATEN! E at the exit door to leave"),
         };
     }
     if g.flying && g.open_sky {
@@ -1223,6 +1649,12 @@ fn draw_hud(g: &Game) {
     panel(cx - tw * 0.5 - 16.0 * s, 14.0 * s, tw + 32.0 * s, 40.0 * s, neon(2));
     p::draw_text(&obj, cx - tw * 0.5, 42.0 * s, 26.0 * s, WHITE);
 
+    if let (Some(a), Zone::Inside(di)) = (&g.activity, g.zone) {
+        if !g.cleared[di] {
+            draw_activity_hud(a, g.anim_time);
+        }
+    }
+
     // Turbo + clown-power gauges and the crew count (bottom left).
     let (turbo, turbo_on) = match g.drive {
         _ if g.flying => (g.ufo.turbo, g.ufo.turbo_on),
@@ -1297,6 +1729,35 @@ fn draw_hud(g: &Game) {
     }
     if g.drive.is_some() {
         shadow_text("F: get out", sz.x - 170.0 * s, sz.y - 62.0 * s, 24.0 * s, WHITE);
+    }
+}
+
+/// The activity's scoreboard under the objective, and the big GET READY / FAILED banners.
+fn draw_activity_hud(a: &Activity, t: f32) {
+    let s = ui_scale();
+    let sz = p::screen_size();
+    let cx = sz.x * 0.5;
+    let col = neon(a.theme.neon());
+    let mut lines = vec![a.status()];
+    if let Some(d) = a.detail() {
+        lines.push(d);
+    }
+    let w = lines.iter().map(|l| p::text_width(l, 24.0 * s)).fold(0.0f32, f32::max);
+    let h = 30.0 * s * lines.len() as f32 + 10.0 * s;
+    panel(cx - w * 0.5 - 14.0 * s, 64.0 * s, w + 28.0 * s, h, col);
+    for (i, l) in lines.iter().enumerate() {
+        shadow_text_c(l, cx, 64.0 * s + (28.0 + 30.0 * i as f32) * s, 24.0 * s, if i == 0 { WHITE } else { YELLOW });
+    }
+    match a.phase {
+        Phase::Ready(left) => {
+            shadow_text_c(a.title(), cx, sz.y * 0.4, 64.0 * s, col.lerp(WHITE, pulse(t, 6.0, 0.0) * 0.4));
+            shadow_text_c(a.howto(), cx, sz.y * 0.4 + 46.0 * s, 28.0 * s, WHITE);
+            shadow_text_c(&format!("GET READY  {}", left.ceil() as u32), cx, sz.y * 0.4 + 100.0 * s, 48.0 * s, YELLOW);
+        }
+        Phase::Lost(_) => {
+            shadow_text_c("FAILED!", cx, sz.y * 0.42, 80.0 * s, RED.lerp(YELLOW, pulse(t, 8.0, 0.0)));
+        }
+        _ => {}
     }
 }
 
@@ -1519,6 +1980,19 @@ fn draw_labels(g: &Game) {
         let ex = it.centre + Vec2::new(-it.half.x, 0.0);
         if let Some(sp) = p::world_to_screen(Vec3::new(ex.x + 0.5, 6.2, ex.y)) {
             shadow_text_c("EXIT", sp.x, sp.y, 44.0 * s, neon(4));
+        }
+    }
+    // Coffee station names and the customer's order.
+    if let Some(Activity { st: St::Barista { order, .. }, .. }) = &g.activity {
+        for (i, name) in act::STATIONS.iter().enumerate() {
+            let sp3 = act::station_spot(i);
+            if let Some(sp) = p::world_to_screen(Vec3::new(sp3.x + 1.8, 2.9, sp3.y)) {
+                shadow_text_c(name, sp.x, sp.y, 24.0 * s, station_color(i).lerp(WHITE, 0.3));
+            }
+        }
+        let cc = interior::CENTRE + interior::COFFEE_COUNTER;
+        if let Some(sp) = p::world_to_screen(Vec3::new(cc.x + 1.6, 3.0, cc.y)) {
+            shadow_text_c(&format!("\"ONE {}, PLEASE!\"", act::RECIPES[*order].0), sp.x, sp.y, 26.0 * s, YELLOW);
         }
     }
 }
