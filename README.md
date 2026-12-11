@@ -177,14 +177,31 @@ turn the music off.
     The best score, best combo and run count are saved to `~/.local/share/clownpunk/save.txt`
     (`%APPDATA%` on Windows, or `$CLOWNPUNK_SAVE`). The Game Over and Win screens show a summary.
     **M** mutes the music and the sound effects (all synthesised in code).
-17. **Buildings.** About a dozen buildings along the Strip have a glowing **door** in the
-    sidewalk wall (a beacon, a sign and a floor mat; look for the tall coloured light beams).
-    On foot, stand at one and press **E** to go in. There are three kinds: a **casino**
-    (rows of slot machines), a **nightclub** (pulsing dance floor, bar, DJ booth) and an
-    **arcade** (cabinets). Each is full of zombies; clear them all to crack the **vault**:
-    +500 points, a heart, full clown lasers, missiles and shield. A building pays out once
-    (its door turns green). Press **E** at the green **EXIT** door to go back out. Your crew
-    comes with you.
+17. **Buildings.** Twelve buildings along the Strip have a glowing **door** in the sidewalk
+    wall (a beacon, a sign and a floor mat; look for the tall coloured light beams). On foot,
+    stand at one and press **E** to go in. **Every door is a different activity**, dealt out in
+    a random order each run:
+
+    | Building | Activity | How to win |
+    |----------|----------|------------|
+    | Casino | **Vault Heist** | Shoot every zombie to crack the vault. |
+    | Nightclub | **Dance-Off** | Skate onto the glowing tile before the beat runs out, 12 times (3 misses allowed). |
+    | Arcade | **Shooting Gallery** | Shoot 15 zombie cut-outs sliding along the rails in 45 s. Don't shoot the clowns! |
+    | Coffee shop | **Barista Rush** | Press **E** at the stations (espresso, milk, chocolate, whipped cream) in the order of the drink, then serve it at the counter. 5 drinks; customers get impatient. |
+    | Bowling alley | **Clown Bowling** | Stand behind the rail, aim and **click** to roll. Knock down 30 pins with 5 balls. |
+    | Skatepark | **Token Run** | Grab all 14 floating tokens in 50 s. |
+    | Bank | **Laser Maze** | Get to the vault through blinking, sliding and low beams (**Space** hops the low ones). Touch one and you're back at the start. |
+    | Donut shop | **Donut Drop** | Stand under the falling donuts to catch 15. Dodge the burnt ones. |
+    | Wedding chapel | **Wedding Bells** | Watch and listen to the bells, then shoot them in the same order. 4 rounds, each one longer. |
+    | Balloon shop | **Balloon Pop** | Shoot 20 balloons before they reach the ceiling. Not the black ones! |
+    | Haunted hotel | **Night of the Clown** | Survive 45 s while the dead climb out of their coffins. |
+    | Pet shop | **Chicken Chase** | The rubber chickens escaped: skate into all 8 in 60 s (corner them!). |
+
+    Each activity counts down **GET READY**, then shows its progress, time and misses under the
+    objective banner. Fail and it restarts after 3 seconds. Win and you get 500 points (plus a
+    bonus for time and misses to spare), a heart, full clown lasers, missiles and shield. A
+    building pays out once (its door turns green). Press **E** at the green **EXIT** door to go
+    back out. Your crew comes with you.
 
 ### Collision-avoidance AI
 
@@ -211,7 +228,8 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/render.rs` | Draws the scene, first-person hands/board/dashboard, HUD and menus, using only `platform`. |
 | `src/platform.rs` | **The only file that calls macroquad.** Window, input, camera, drawing, random. |
 | `src/math.rs` | Tiny `Vec2` / `Vec3` / `Mat3` / `Color` so gameplay does not depend on any engine's types. |
-| `src/interior.rs` | **Building interiors** (casino / club / arcade): floor plan, furniture, collision boxes. |
+| `src/interior.rs` | **Building interiors** (twelve themes): floor plan, furniture, collision boxes. |
+| `src/activity.rs` | The **mini-game behind every door** (dance-off, barista rush, bowling, laser maze...): one small state machine per activity, fed by the game each tick. |
 | `src/sfx.rs` | The **sound effects** (shots, booms, shield, pickups...), synthesised at startup. |
 | `src/save.rs` | The tiny plain-text **save file** (best score and stats). |
 | `src/music.rs` | The **punk soundtrack**, synthesised in code (distorted power chords, bass, drums) and played on a loop. |
@@ -264,7 +282,8 @@ every ramp launches the car and lands it on the road inside the clear zone (slow
 fast and crooked approaches), an autopilot drives the whole winding Strip with
 all five jumps, clown lasers (on foot and in a car), crew following / riding /
 shooting, and recruiting, plus the UFO: boarding / landing, cannons and the pistol hitting saucers, and
-the avoidance AI keeping saucers (and the co-pilot-assisted UFO) from ever touching.
+the avoidance AI keeping saucers (and the co-pilot-assisted UFO) from ever touching. Every building
+activity has a test that plays it to a win (and checks the ways to fail).
 
 Headless screenshot smoke test (Linux, needs `xvfb`):
 

@@ -272,14 +272,18 @@ impl Smoke {
                     game.say("", 0.1);
                 }
                 44 => self.shot("door"),
-                46 => game.enter_building(0),
-                80 => self.shot("in_casino"),
-                82 => game.leave_building(),
-                83 => game.enter_building(1),
-                117 => self.shot("in_club"),
-                119 => game.leave_building(),
-                120 => game.enter_building(2),
-                154 => self.shot("in_arcade"),
+                // Inside every kind of building, a few seconds into its activity.
+                f @ 46..=117 if (f - 46) % 6 == 0 => {
+                    let theme = crate::interior::Theme::ALL[((f - 46) / 6) as usize];
+                    let Some(di) = game.world.doors.iter().position(|d| d.theme == theme) else { return false };
+                    game.leave_building();
+                    game.enter_building(di);
+                    stage_room(game, theme);
+                }
+                f @ 46..=117 if (f - 46) % 6 == 1 => {
+                    let theme = crate::interior::Theme::ALL[((f - 46) / 6) as usize];
+                    self.shot(&format!("in_{theme:?}").to_lowercase());
+                }
                 _ => {}
             }
         }
@@ -292,4 +296,44 @@ impl Smoke {
             platform::save_screenshot(&path);
         }
     }
+}
+
+/// Fast-forward a building's activity a few seconds and put the camera somewhere telling.
+fn stage_room(game: &mut Game, theme: crate::interior::Theme) {
+    use crate::interior::{Theme, CENTRE, FOUL_X};
+    let tick = |game: &mut Game, n: usize, input: Input| {
+        for _ in 0..n {
+            game.update(&input, 1.0 / 60.0);
+            game.player.health = 3;
+        }
+    };
+    let (spot, pitch) = match theme {
+        Theme::Bowling => (Vec2::new(FOUL_X - 2.0, 0.0), -0.05),
+        Theme::Club => (Vec2::new(-24.0, 0.0), -0.25),
+        Theme::Coffee => (Vec2::new(-14.0, 0.0), 0.0),
+        Theme::Chapel => (Vec2::new(-18.0, 0.0), 0.15),
+        Theme::Donut | Theme::Balloon => (Vec2::new(-14.0, 0.0), 0.3),
+        Theme::Arcade => (Vec2::new(2.0, 0.0), 0.08),
+        Theme::Bank => (Vec2::new(-28.0, 0.0), -0.05),
+        _ => (Vec2::new(-theme.half().x + 4.0, 0.0), -0.05),
+    };
+    let place = |game: &mut Game| {
+        game.player.pos = CENTRE + spot;
+        game.player.vel = Vec2::ZERO;
+        game.player.yaw = 0.0;
+        game.player.pitch = pitch;
+    };
+    place(game);
+    tick(game, 60 * 4, Input::default());
+    place(game);
+    match theme {
+        Theme::Bowling => {
+            tick(game, 1, Input { shoot: true, ..Default::default() });
+            tick(game, 112, Input::default());
+        }
+        _ => tick(game, 60, Input::default()),
+    }
+    place(game);
+    game.toast = None;
+    game.zone_fade = 0.0;
 }

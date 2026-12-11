@@ -4,6 +4,7 @@
 //! fast frames are rendered: each frame we add the elapsed real time to an
 //! accumulator and run as many fixed ticks as fit. This keeps physics and AI
 //! deterministic and independent of frame rate.
+mod activity;
 mod allies;
 mod car;
 mod collision;

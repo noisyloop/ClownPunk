@@ -22,10 +22,25 @@ pub enum Sfx {
     Combo,
     Board,
     Switch,
+    /// The four chapel bells, low to high.
+    Bell1,
+    Bell2,
+    Bell3,
+    Bell4,
+    /// Wrong move in an activity.
+    Buzz,
+    /// Right move in an activity.
+    Ding,
+    /// A balloon popping.
+    Pop,
+    /// Bowling pins clattering.
+    Pins,
+    /// A rubber chicken squeak.
+    Squeak,
 }
 
 impl Sfx {
-    pub const ALL: [Sfx; 16] = [
+    pub const ALL: [Sfx; 25] = [
         Sfx::Pistol,
         Sfx::Cannon,
         Sfx::Spread,
@@ -42,6 +57,15 @@ impl Sfx {
         Sfx::Combo,
         Sfx::Board,
         Sfx::Switch,
+        Sfx::Bell1,
+        Sfx::Bell2,
+        Sfx::Bell3,
+        Sfx::Bell4,
+        Sfx::Buzz,
+        Sfx::Ding,
+        Sfx::Pop,
+        Sfx::Pins,
+        Sfx::Squeak,
     ];
 }
 
@@ -184,6 +208,38 @@ pub fn render(s: Sfx) -> Vec<f32> {
         Sfx::Switch => {
             let mut sw = Sweep::new(500.0, 900.0, 0.05);
             gen(0.07, move |t| sw.square(t) * 0.35 * exp(t, 0.04))
+        }
+        Sfx::Bell1 | Sfx::Bell2 | Sfx::Bell3 | Sfx::Bell4 => {
+            let f = [392.0f32, 523.25, 659.25, 783.99][s as usize - Sfx::Bell1 as usize];
+            // A bell: the fundamental plus a few inharmonic partials that die away faster.
+            gen(0.9, move |t| {
+                let w = |k: f32| (t * f * k * TAU).sin();
+                (w(1.0) * 0.5 + w(2.0) * 0.25 * exp(t, 0.3) + w(2.76) * 0.2 * exp(t, 0.15) + w(5.4) * 0.1 * exp(t, 0.06)) * exp(t, 0.4)
+            })
+        }
+        Sfx::Buzz => {
+            let mut a = Sweep::new(110.0, 95.0, 0.35);
+            gen(0.35, move |t| a.square(t) * 0.5 * (1.0 - t / 0.36))
+        }
+        Sfx::Ding => {
+            gen(0.4, move |t| ((t * 1568.0 * TAU).sin() * 0.45 + (t * 3136.0 * TAU).sin() * 0.15) * exp(t, 0.12))
+        }
+        Sfx::Pop => gen(0.08, move |t| {
+            lp += (nz.next() - lp) * 0.6;
+            lp * 1.6 * exp(t, 0.015)
+        }),
+        Sfx::Pins => gen(0.6, move |t| {
+            // Wooden clatter: bursts of filtered noise at random-ish moments.
+            lp += (nz.next() - lp) * 0.5;
+            let knock = exp(t % 0.07, 0.015) * (1.0 - t / 0.62);
+            lp * 1.5 * knock + (t * 900.0 * TAU).sin() * 0.15 * exp(t, 0.05)
+        }),
+        Sfx::Squeak => {
+            let mut sw = Sweep::new(900.0, 1500.0, 0.18);
+            gen(0.2, move |t| {
+                let v = sw.at(t) + 0.3 * (t * 40.0 * TAU).sin();
+                v * 0.4 * (t / 0.02).min(1.0) * (1.0 - t / 0.21)
+            })
         }
     }
 }

@@ -220,13 +220,36 @@ impl World {
         let _ = mid;
     }
 
+    /// Every door gets a different activity, in a random order down the Strip
+    /// (if there are ever more doors than activities, the list starts over).
+    fn deal_door_themes(&mut self) {
+        let mut order = Theme::ALL.to_vec();
+        for i in (1..order.len()).rev() {
+            let j = (rand_range(0.0, (i + 1) as f32) as usize).min(i);
+            order.swap(i, j);
+        }
+        let mut by_x: Vec<usize> = (0..self.doors.len()).collect();
+        by_x.sort_by(|a, b| self.doors[*a].pos.x.partial_cmp(&self.doors[*b].pos.x).unwrap());
+        for (rank, di) in by_x.into_iter().enumerate() {
+            let theme = order[rank % order.len()];
+            let names = theme.names();
+            self.doors[di].theme = theme;
+            self.doors[di].name = names[(rand_range(0.0, names.len() as f32) as usize).min(names.len() - 1)];
+        }
+    }
+
     fn build_buildings(&mut self) {
         // Casinos down both sides of the Strip, packed shoulder to shoulder and
         // turned to follow the bends in the road.
         for side in [-1.0f32, 1.0] {
             let mut x = STRIP_START + 4.0;
-            // Every so often a building gets a door.
-            let mut next_door = STRIP_START + if side > 0.0 { 90.0 } else { 190.0 } + rand_range(0.0, 40.0);
+            // Every so often a building gets a door: one per activity, spread evenly
+            // down the Strip and alternating sides.
+            let n_doors = Theme::ALL.len();
+            let span = (FINISH_X - 70.0) - (STRIP_START + 90.0);
+            let slot = |k: usize| STRIP_START + 90.0 + span * k as f32 / (n_doors - 1) as f32;
+            let mut next_k = if side > 0.0 { 0 } else { 1 };
+            let mut next_door = slot(next_k);
             while x < FINISH_X + 40.0 {
                 let width = rand_range(15.0, 27.0);
                 let depth = rand_range(18.0, 30.0);
@@ -238,23 +261,23 @@ impl World {
                 // never pokes onto the sidewalk.
                 let pos = road_point(xc, 0.0) + n * (side * (SIDE_WALL_Z + 2.5 + depth * 0.5));
                 let front = n * (-side);
-                if xc >= next_door && xc < FINISH_X - 60.0 && width >= 17.0 {
-                    let theme = Theme::ALL[self.doors.len() % Theme::ALL.len()];
-                    let names = theme.names();
+                if next_k < n_doors && xc >= next_door && width >= 17.0 {
                     self.doors.push(Door {
                         // The wall's inner face is at SIDE_WALL_Z; stand just in front of it.
                         pos: pos + front * (depth * 0.5 + 2.7),
                         front,
                         building: self.buildings.len(),
-                        theme,
-                        name: names[(rand_range(0.0, names.len() as f32) as usize).min(names.len() - 1)],
+                        theme: Theme::Casino, // dealt out below
+                        name: "",
                     });
-                    next_door = xc + rand_range(210.0, 290.0);
+                    next_k += 2;
+                    next_door = if next_k < n_doors { slot(next_k) } else { f32::MAX };
                 }
                 self.add_building(pos, front, width, depth, height);
                 x += width * yaw.cos().max(0.6) + rand_range(0.0, 1.5);
             }
         }
+        self.deal_door_themes();
         // Dull backdrop blocks around the parking lot so it isn't an empty void.
         for side in [-1.0f32, 1.0] {
             let mut x = LOT_MIN_X;
