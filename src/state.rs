@@ -882,7 +882,7 @@ impl Game {
         let ctx = Ctx { pos: self.player.pos, hop: self.player.hop, dt, zombies_left };
         let Some(act) = &mut self.activity else { return };
         act.update(&ctx);
-        let events: Vec<Event> = act.events.drain(..).collect();
+        let events = std::mem::take(&mut act.events);
         let title = act.title();
         for e in events {
             match e {
