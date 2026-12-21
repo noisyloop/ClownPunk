@@ -17,6 +17,11 @@ fn path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("CLOWNPUNK_SAVE") {
         return Some(PathBuf::from(p));
     }
+    Some(data_dir()?.join("clownpunk").join("save.txt"))
+}
+
+/// The per-user data folder (`$XDG_DATA_HOME` or `~/.local/share`; `%APPDATA%` on Windows).
+pub fn data_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     let base = std::env::var_os("APPDATA").map(PathBuf::from)?;
     #[cfg(not(windows))]
@@ -24,7 +29,7 @@ fn path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))?;
-    Some(base.join("clownpunk").join("save.txt"))
+    Some(base)
 }
 
 pub fn parse(text: &str) -> Save {

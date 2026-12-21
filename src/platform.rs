@@ -25,6 +25,10 @@ pub fn run<F: std::future::Future<Output = ()> + 'static>(app: F) {
         window_height: 720,
         sample_count: 4,
         icon: Some(window_icon()),
+        platform: mq::miniquad::conf::Platform {
+            linux_wm_class: crate::desktop::APP_ID, // how desktops find our icon
+            ..Default::default()
+        },
         ..Default::default()
     };
     mq::Window::from_config(conf, app);

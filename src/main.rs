@@ -8,6 +8,7 @@ mod activity;
 mod allies;
 mod car;
 mod collision;
+mod desktop;
 mod icon;
 mod interior;
 mod math;
@@ -98,5 +99,6 @@ async fn app() {
 }
 
 fn main() {
+    desktop::register();
     platform::run(app());
 }

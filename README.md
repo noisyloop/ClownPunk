@@ -65,9 +65,15 @@ Linux only. Unpack and run `clownpunk`:
 
 All releases: <https://github.com/noisyloop/ClownPunk/releases> (each release also lists SHA256 checksums in `SHA256SUMS.txt`).
 
-Note: the build is unsigned. `chmod +x clownpunk` if needed. A Linux executable can't carry an
-icon, so the zip also has `clownpunk.png` and `install-shortcut.sh`: run the script once to add
-ClownPunk, with its icon, to your applications menu.
+The zip holds one file, the game itself. There is nothing to install: unpack it and run
+`./clownpunk` (`chmod +x clownpunk` if needed; the build is unsigned). On Arch it needs
+`alsa-lib`, `libx11`, `libxi`, `libxkbcommon` and `libglvnd`, which a desktop normally already
+has; on Wayland it runs through `xorg-xwayland`.
+
+A Linux executable can't carry an icon, so file managers show a generic one. For the dock,
+taskbar and applications menu, the game adds its own icon and menu entry when it starts
+(`clownpunk.desktop` and `clownpunk.png` under `~/.local/share`). Set `CLOWNPUNK_NO_SHORTCUT=1`
+to stop it doing that.
 
 [![Build](https://github.com/noisyloop/ClownPunk/actions/workflows/build.yml/badge.svg)](https://github.com/noisyloop/ClownPunk/actions/workflows/build.yml)
 
@@ -234,6 +240,7 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/save.rs` | The tiny plain-text **save file** (best score and stats). |
 | `src/music.rs` | The **punk soundtrack**, synthesised in code (distorted power chords, bass, drums) and played on a loop. |
 | `src/icon.rs` | The clown **window / taskbar / .exe icon**, drawn in code. |
+| `src/desktop.rs` | Linux: writes the **menu entry and icon** so desktops show the clown. |
 | `src/smoke.rs` | Optional headless screenshot test (only active with an env var). |
 
 ### Conventions

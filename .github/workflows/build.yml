@@ -19,7 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x64,     os: ubuntu-latest,  exe: clownpunk }
+          # Pinned to an old Ubuntu on purpose: the program needs at least the glibc it was
+          # built with, and ubuntu-latest's is too new for systems that aren't fully updated.
+          - { name: linux-x64,     os: ubuntu-22.04,  exe: clownpunk }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -29,9 +31,10 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: Install ALSA headers (music)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - name: Install ALSA headers (music) and a virtual display (launch test)
+        run: >-
+          sudo apt-get update && sudo apt-get install -y
+          libasound2-dev xvfb libx11-6 libxi6 libxkbcommon0 libgl1 libegl1 libgl1-mesa-dri
 
       - name: Lint
         run: cargo clippy --all-targets --release -- -D warnings
@@ -45,30 +48,21 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          # Same layout as AudioZero: a flat zip with the program at the top level.
+          # One file: the program. (Zipped so it stays executable after download.)
           mkdir dist
-          cp "target/release/${{ matrix.exe }}" dist/
-          chmod +x "dist/${{ matrix.exe }}"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            (cd dist && 7z a -tzip "../clownpunk-${{ matrix.name }}.zip" "${{ matrix.exe }}" > /dev/null)
-          else
-            # Linux has no icon inside the executable, so ship the icon plus a script
-            # that adds a menu entry (a .desktop launcher needs absolute paths).
-            cp docs/clown.png dist/clownpunk.png
-            printf '%s\n' \
-              '#!/bin/sh' \
-              '# Adds ClownPunk (with its icon) to your applications menu.' \
-              'DIR="$(cd "$(dirname "$0")" && pwd)"' \
-              'OUT="${XDG_DATA_HOME:-$HOME/.local/share}/applications"' \
-              'mkdir -p "$OUT"' \
-              'printf "[Desktop Entry]\nType=Application\nName=ClownPunk\nComment=Skate, shoot, squash.\nExec=\"%s/clownpunk\"\nPath=%s\nIcon=%s/clownpunk.png\nTerminal=false\nCategories=Game;\n" "$DIR" "$DIR" "$DIR" > "$OUT/clownpunk.desktop"' \
-              'chmod +x "$DIR/clownpunk" "$OUT/clownpunk.desktop"' \
-              'echo "Added ClownPunk to your applications menu."' \
-              > dist/install-shortcut.sh
-            chmod +x dist/install-shortcut.sh
-            (cd dist && zip -9 "../clownpunk-${{ matrix.name }}.zip" "${{ matrix.exe }}" clownpunk.png install-shortcut.sh)
-          fi
+          install -m 755 "target/release/${{ matrix.exe }}" dist/
+          (cd dist && zip -9 "../clownpunk-${{ matrix.name }}.zip" "${{ matrix.exe }}")
           echo "ASSET=clownpunk-${{ matrix.name }}.zip" >> "$GITHUB_ENV"
+
+      - name: Launch the packaged game
+        shell: bash
+        run: |
+          # Unpack the zip like a player would and play the scripted smoke test.
+          mkdir "$RUNNER_TEMP/play" && cd "$RUNNER_TEMP/play"
+          unzip "$GITHUB_WORKSPACE/$ASSET"
+          CLOWN_AUTOSHOT="$PWD/shot" timeout 300 xvfb-run -a "./${{ matrix.exe }}" 2> log.txt \
+            || { tail -n 50 log.txt; exit 1; }
+          ls -l shot_*.png
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
