@@ -68,6 +68,7 @@ jobs:
         with:
           name: clownpunk-${{ matrix.name }}
           path: ${{ env.ASSET }}
+          retention-days: 1 # only hands the zip to the release job; don't fill the storage quota
 
   # Publishes the Linux archive as a public GitHub Release so anyone can
   # download them without a GitHub login. Pushes to main update the rolling
