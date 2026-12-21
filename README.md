@@ -61,7 +61,7 @@ Linux only. Unpack and run `clownpunk`:
 
 | System | Download |
 |--------|----------|
-| Linux (64-bit) | [clownpunk-linux-x64.zip](https://github.com/noisyloop/ClownPunk/releases/latest/download/clownpunk-linux-x64.zip) |
+| Linux (64-bit) | [clownpunk-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-linux-x64.zip) (0.4.0) |
 
 All releases: <https://github.com/noisyloop/ClownPunk/releases> (each release also lists SHA256 checksums in `SHA256SUMS.txt`).
 
