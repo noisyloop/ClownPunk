@@ -29,6 +29,22 @@ impl Game {
             side = -side;
             x += 180.0;
         }
+        // Loose cash: a few sacks in the lot, then one every so often on the road.
+        let mut spots: Vec<Vec2> = (0..4).map(|k| Vec2::new(-30.0 + 12.0 * k as f32, rand_range(-9.0, 9.0))).collect();
+        let mut x = world::STRIP_START + 25.0;
+        while x < world::FINISH_X - 20.0 {
+            spots.push(world::road_point(x, rand_range(-10.0, 10.0)));
+            x += rand_range(60.0, 90.0);
+        }
+        let solid: Vec<Obb> = self.obstacles(None);
+        for mut s in spots {
+            for _ in 0..4 {
+                crate::collision::resolve_circle(&mut s, 1.0, &solid);
+            }
+            if solid.iter().all(|o| o.push_out(s, 0.6).is_none()) && self.world.ground_height(s) < 0.1 {
+                self.sacks.push(s);
+            }
+        }
     }
 
     pub fn level(&self, u: Upgrade) -> u32 {
@@ -81,6 +97,25 @@ impl Game {
             self.play(Sfx::Cash, 0.9);
         }
         got
+    }
+
+    /// Skate or drive over a money sack to take it.
+    pub(super) fn collect_sacks(&mut self) {
+        if self.flying || self.drone.active || self.bag.kg + SACK_KG > self.bag.cap {
+            return;
+        }
+        let (at, reach, high) = match self.drive {
+            Some(ci) => (self.cars[ci].pos, 3.0, self.cars[ci].y > 1.0),
+            None => (self.player.pos, 1.8, false),
+        };
+        if high {
+            return;
+        }
+        if let Some(i) = self.sacks.iter().position(|s| s.dist(at) < reach) {
+            let s = self.sacks.swap_remove(i);
+            self.stash(SACK_CASH, SACK_KG);
+            self.popups.push(Popup { pos: Vec3::from_xz(s, 1.6), text: "KA-CHING!", ttl: 0.9 });
+        }
     }
 
     /// Building `di` was robbed. Returns the line to show.
@@ -355,7 +390,7 @@ impl Game {
         } else {
             self.drone.launch(self.player.eye(), self.player.yaw);
             self.play(Sfx::Board, 0.6);
-            self.say("DRONE: click tags a cop, E honks to lure them, grab a gift, Q comes back.", 5.0);
+            self.say("DRONE: click shoots, right-click tags a cop, E honks, Q comes back.", 5.0);
         }
     }
 
@@ -401,8 +436,16 @@ impl Game {
             self.popups.push(Popup { pos: at + Player::look_dir(self.drone.yaw, 0.0) * 5.0, text: "HONK HONK!", ttl: 0.9 });
             self.noise(at.xz(), HONK_NOISE);
         }
-        if input.shoot {
+        if input.laser {
             self.tag_cop(&boxes);
+        }
+        if (input.shoot || input.fire_held) && self.drone.shoot_cd <= 0.0 {
+            self.drone.shoot_cd = DRONE_GUN_COOLDOWN;
+            self.drone.battery = (self.drone.battery - DRONE_GUN_COST).max(0.0);
+            let dir = Player::look_dir(self.drone.yaw, self.drone.pitch);
+            self.play(Sfx::Cannon, 0.4);
+            self.shoot(at, dir, at + dir * 1.2 - Vec3::new(0.0, 0.35, 0.0), &boxes, true, 1.0, DRONE_GUN_RANGE);
+            self.noise(at.xz(), PISTOL_NOISE);
         }
         if self.drone.carrying.is_none() {
             if let Some(i) = self.parcels.iter().position(|p| (*p - at).len() < 2.2) {

@@ -127,6 +127,13 @@ pub fn draw(game: &Game) {
             draw_parcel(*pc, t);
         }
     }
+    for sk in &game.sacks {
+        if (sk.x - cam.pos.x).abs() < 220.0 {
+            let c = Vec3::from_xz(*sk, 0.55 + 0.1 * (t * 3.0 + sk.x).sin());
+            draw_sack(c, 0.55, &Mat3::from_yaw(t * 1.5));
+            p::draw_aabb(Vec3::from_xz(*sk, 3.4), Vec3::new(0.12, 4.0, 0.12), YELLOW.scale(0.5 + 0.4 * pulse(t, 4.0, sk.x)), Mat::Glow);
+        }
+    }
     if game.drone.active {
         draw_body(game, t);
     }
@@ -1363,6 +1370,17 @@ fn draw_gift(c: Vec3, t: f32) {
     p::draw_box(c, Vec3::new(0.2, 0.84, 0.84), &m, RED, Mat::Glow);
 }
 
+/// A tied money sack with a gold coin on each side.
+fn draw_sack(c: Vec3, r: f32, m: &Mat3) {
+    let cloth = Color::rgb(0.85, 0.66, 0.36);
+    p::draw_blob(c, Vec3::new(r, r * 0.95, r), m, cloth, Mat::Lit);
+    p::draw_blob(c + m.mul_vec(Vec3::new(0.0, r * 0.98, 0.0)), Vec3::new(r * 0.32, r * 0.2, r * 0.32), m, RED, Mat::Lit);
+    p::draw_blob(c + m.mul_vec(Vec3::new(0.0, r * 1.25, 0.0)), Vec3::new(r * 0.5, r * 0.24, r * 0.5), m, cloth, Mat::Lit);
+    for s in [-1.0f32, 1.0] {
+        p::draw_blob(c + m.mul_vec(Vec3::new(s * r * 0.9, 0.0, 0.0)), Vec3::new(r * 0.2, r * 0.45, r * 0.45), m, YELLOW, Mat::Glow);
+    }
+}
+
 /// You, seen from the drone.
 fn draw_body(g: &Game, t: f32) {
     let mut a = Ally::new(g.player.pos, true);
@@ -1649,6 +1667,11 @@ fn draw_viewmodel_foot(game: &Game, cam: &CamView) {
     p::draw_box(lh(Vec3::new(-0.22, -0.05, -0.04)), Vec3::new(0.3, 0.11, 0.11), &b, BLUE, Mat::Lit);
     p::draw_box(lh(Vec3::new(-0.07, -0.03, -0.02)), Vec3::new(0.04, 0.14, 0.14), &b, RED, Mat::Lit);
     p::draw_blob(lh(Vec3::ZERO), Vec3::new(0.075, 0.075, 0.075), &b, WHITE, Mat::Lit);
+    // Your loot, in the other hand: the fuller the bag, the bigger the sack.
+    if game.bag.cash > 0 {
+        let r = 0.045 + 0.035 * (game.bag.kg / game.bag.cap).clamp(0.0, 1.0);
+        draw_sack(lh(Vec3::new(0.06, 0.05 - r * 0.2 + r, 0.0)), r, &b);
+    }
 
     // Right hand + pistol. The gun rotates by the same wobble that perturbs the bullets.
     let (wy, wp) = pl.wobble();
@@ -1673,11 +1696,15 @@ fn draw_viewmodel_foot(game: &Game, cam: &CamView) {
 /// A/D, gloved hands on it, A-pillars, and a glowing speed bar.
 /// Everything is positioned in the CAR's frame (not the camera's) so it stays
 /// put when you turn your head.
-fn draw_viewmodel_car(_game: &Game, c: &Car, _cam: &CamView) {
+fn draw_viewmodel_car(game: &Game, c: &Car, _cam: &CamView) {
     let (base, m) = car_frame(c);
     let put = |l: Vec3, s: Vec3, col: Color, mat: Mat| p::draw_box(base + m.mul_vec(l), s, &m, col, mat);
 
     put(Vec3::new(0.95, 1.08, 0.0), Vec3::new(0.5, 0.12, 1.95), Color::rgb(0.1, 0.1, 0.16), Mat::Lit);
+    if game.bag.cash > 0 {
+        let r = 0.1 + 0.07 * (game.bag.kg / game.bag.cap).clamp(0.0, 1.0);
+        draw_sack(base + m.mul_vec(Vec3::new(0.95, 1.13 + r, 0.55)), r, &m); // riding on the dash
+    }
     let speed_t = (c.speed.abs() / car::TURBO_SPEED).clamp(0.0, 1.0);
     let bar = 0.1 + 0.7 * speed_t;
     let bar_col = if c.turbo_on { Color::rgb(1.0, 0.6, 0.1) } else { neon(1).lerp(neon(0), speed_t) };
@@ -1758,7 +1785,7 @@ fn objective(g: &Game) -> String {
         Some(ci) if g.bag.cash > 0 => format!("GETAWAY! Finish arch {:.0} m. Shift = turbo, F = get out", left(g.cars[ci].pos.x)),
         Some(ci) => format!("Find a glowing door to rob. F = get out. Arch {:.0} m", left(g.cars[ci].pos.x)),
         None if g.bag.cash > 0 => format!("Get the loot to a car and the arch: {:.0} m", left(g.player.pos.x)),
-        None => "Rob a glowing door (E), or take a car (E) to find one".to_owned(),
+        None => "Grab money sacks and rob glowing doors (E). Cars: E".to_owned(),
     }
 }
 
@@ -1983,9 +2010,9 @@ fn draw_drone_hud(g: &Game) {
     let (x, y) = (sz.x - 300.0 * s, sz.y - 190.0 * s);
     gauge(x, y, 280.0 * s, 24.0 * s, d.battery / d.battery_max, if d.battery < 10.0 { RED } else { neon(4).scale(0.7) }, &format!("BATTERY  {:.0} s", d.battery), s);
     gauge(x, y + 34.0 * s, 280.0 * s, 24.0 * s, signal, if signal < 0.3 { RED } else { neon(1).scale(0.7) }, "SIGNAL", s);
-    let honk = if d.honk_cd > 0.0 { "E honk (wait)" } else { "E honk" };
-    shadow_text(&format!("Click tag   {honk}   Q back"), x, y + 84.0 * s, 22.0 * s, WHITE);
-    shadow_text("Space / C  up / down", x, y + 108.0 * s, 22.0 * s, WHITE);
+    let honk = if d.honk_cd > 0.0 { "E (wait)" } else { "E honk" };
+    shadow_text("Click shoot   R-click tag", x, y + 84.0 * s, 22.0 * s, WHITE);
+    shadow_text(&format!("{honk}   Space/C fly   Q back"), x, y + 108.0 * s, 22.0 * s, WHITE);
 }
 
 /// The activity's scoreboard under the objective, and the big GET READY / FAILED banners.

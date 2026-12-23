@@ -75,6 +75,7 @@ Linux only. Unpack and run `clownpunk`:
 
 | System | Download |
 |--------|----------|
+| Linux (64-bit) | [clownpunk-0.8.1-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.1-linux-x64.zip) (0.8.1, newest: drone gun and money sacks) |
 | Linux (64-bit) | [clownpunk-0.8.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.0-linux-x64.zip) (0.8.0, the heist update) |
 | Linux (64-bit) | [clownpunk-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-linux-x64.zip) (0.4.0, the older version) |
 
@@ -129,7 +130,8 @@ turn the music off.
 |---------------|---------------------------------------------------------|
 | **Mouse**, **W A S D** | look and fly (it levels itself and coasts)     |
 | **Space** / **C** | climb / descend                                     |
-| **Left click**| tag the cop you're aiming at: you see them through walls for 25 s |
+| **Left click** (hold) | shoot: stuns cops, drops zombies and saucers; each shot uses a little battery and makes noise |
+| **Right click** / **G** | tag the cop you're aiming at: you see them through walls for 25 s |
 | **E**         | honk: every cop within 40 m goes to look                |
 | **Q**         | back to your body                                       |
 
@@ -153,6 +155,9 @@ turn the music off.
 
 * **Rob buildings.** Beat the activity behind a glowing door and its loot goes in your bag:
   $300 for the donut shop, up to about $1,500 for the casino.
+* **Loose cash.** Money sacks ($40, yellow light) lie in the parking lot and along the Strip.
+  Skate or drive over them. Your loot shows in your left hand, or on the dash, and grows as
+  the bag fills; the exact amount is on the **BAG** line, top left.
 * **Weight.** The bag holds 25 kg. The fuller it is, the slower you skate (cars don't
   mind). The UFO won't lift more than 10 kg.
 * **Bank it.** Cross the finish arch in a car (or a lightly loaded UFO) and the money is

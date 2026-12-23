@@ -292,6 +292,8 @@ pub struct Game {
     pub drone: Drone,
     /// Gifts hanging over the road for the drone to fetch.
     pub parcels: Vec<Vec3>,
+    /// Money sacks on the ground, there for the taking.
+    pub sacks: Vec<Vec2>,
     /// Where the cops last knew you were.
     last_seen: Vec2,
     cop_cd: f32,
@@ -374,6 +376,7 @@ impl Game {
             roadblock: None,
             drone: Drone::new(0),
             parcels: Vec::new(),
+            sacks: Vec::new(),
             last_seen: PLAYER_START,
             cop_cd: 0.0,
             drag_t: 0.0,
@@ -514,7 +517,7 @@ impl Game {
         self.mode = Mode::Playing;
         self.run_time = 0.0;
         self.apply_upgrades();
-        self.say("Rob the glowing doors, then drive your loot to the finish arch. Die and you lose it!", 7.0);
+        self.say("Grab the money sacks, rob glowing doors, drive the loot to the arch. Die and you lose it!", 7.0);
     }
 
     // ----------------------------------------------------------- helpers ---
@@ -628,7 +631,8 @@ impl Game {
 
         self.update_pace();
         let health = self.player.health;
-        if self.drone.active {
+        let droning = self.drone.active;
+        if droning {
             self.update_drone(input, dt);
             self.update_on_foot(&Input::default(), dt); // your body just stands there
             self.prompt = None;
@@ -661,7 +665,9 @@ impl Game {
             }
         }
 
-        self.update_laser(input);
+        // Right click tags cops while you fly the drone.
+        self.update_laser(&if droning { Input::default() } else { *input });
+        self.collect_sacks();
         self.update_allies(dt);
         self.update_zombies(dt);
         self.update_cops(dt);
@@ -1869,6 +1875,7 @@ mod tests {
         g.saucers.clear();
         g.cops.clear();
         g.parcels.clear();
+        g.sacks.clear();
         g.player = Player::new(Vec2::new(0.0, 0.0));
         g
     }
@@ -3059,7 +3066,7 @@ mod tests {
         let d = Vec3::from_xz(far, 1.2) - g.drone.pos;
         g.drone.pitch = (d.y / d.xz().len()).atan();
         g.drone.yaw = d.z.atan2(d.x);
-        tick(&mut g, &Input { shoot: true, ..Default::default() });
+        tick(&mut g, &Input { laser: true, ..Default::default() });
         assert!(g.cops[0].tagged > 0.0);
         tick(&mut g, &Input { interact: true, ..Default::default() });
         assert_eq!(g.cops[0].state, crate::cops::CopState::Investigate);
@@ -3083,6 +3090,46 @@ mod tests {
         g.wreck_drone();
         tick(&mut g, &Input { drone: true, ..Default::default() });
         assert!(!g.drone.active && g.drone.wrecked, "no second drone");
+    }
+
+    #[test]
+    fn the_drone_gun_drops_zombies_stuns_cops_and_uses_battery() {
+        let mut g = arena();
+        g.player.pos = Vec2::new(-30.0, 0.0);
+        tick(&mut g, &Input { drone: true, ..Default::default() });
+        let mut z = Zombie::new(Vec2::new(8.0, 0.0), 0.0);
+        z.speed = 0.0;
+        g.zombies.push(z);
+        let aim = |g: &mut Game| {
+            g.drone.pos = Vec3::new(0.0, 1.1, 0.0);
+            g.drone.vel = Vec3::ZERO;
+            (g.drone.yaw, g.drone.pitch, g.drone.shoot_cd) = (0.0, 0.0, 0.0);
+        };
+        aim(&mut g);
+        let battery = g.drone.battery;
+        tick(&mut g, &Input { shoot: true, ..Default::default() });
+        assert_eq!(g.zombies[0].state, ZState::Dead);
+        assert!(g.drone.battery < battery - config::DRONE_GUN_COST);
+        g.cops.push(Cop::new(Vec2::new(9.0, 0.0), Vec2::new(9.0, 0.0)));
+        aim(&mut g);
+        tick(&mut g, &Input { fire_held: true, ..Default::default() });
+        assert!(!g.cops[0].up() && g.wanted.stars == 1);
+        assert!(g.laser_charge > 0.0 && g.lasers.is_empty());
+    }
+
+    #[test]
+    fn money_sacks_go_in_the_bag_on_foot_or_by_car_until_it_is_full() {
+        let g = Game::new();
+        assert!(g.sacks.iter().filter(|s| s.x < world::STRIP_START).count() >= 3, "some right at the start");
+        assert!(g.sacks.iter().all(|s| g.world.statics.iter().all(|o| o.push_out(*s, 0.5).is_none())));
+        let mut g = arena();
+        g.sacks = vec![g.player.pos, Vec2::new(200.0, 0.0)];
+        tick(&mut g, &Input::default());
+        assert_eq!((g.bag.cash, g.sacks.len()), (config::SACK_CASH, 1));
+        g.bag.kg = g.bag.cap;
+        g.sacks.push(g.player.pos);
+        tick(&mut g, &Input::default());
+        assert_eq!((g.bag.cash, g.sacks.len()), (config::SACK_CASH, 2), "stays put when the bag is full");
     }
 
     #[test]

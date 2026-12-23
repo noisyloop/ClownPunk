@@ -53,6 +53,8 @@ impl Smoke {
         let x0 = world::STRIP_START + 120.0;
         match self.frame {
             20 => self.shot("title"),
+            // The very start of a run: money sacks in the lot.
+            32 => self.shot("start"),
             25 => input.confirm = true,
             // Skating the Strip with zombies ahead; fire one shot.
             40 => {
@@ -80,6 +82,7 @@ impl Smoke {
                 }
                 game.player.pos = world::road_point(x1, 0.0);
                 game.drive = Some(0);
+                game.bag.add(900, 14.0);
                 self.drive_at = self.frame;
                 self.kills_at_drive = game.kills;
             }
@@ -297,6 +300,7 @@ impl Smoke {
                     game.world.props.retain(|p| !(p.pos.x > x - 20.0 && p.pos.x < x + 60.0 && !matches!(p.kind, world::PropKind::Streetlight | world::PropKind::Palm)));
                     game.zone_fade = 0.0;
                     game.bag.add(1240, 15.0);
+                    game.sacks.push(world::road_point(x + 7.0, 2.0));
                     game.wanted.stars = 2;
                     for (dx, dz, yaw) in [(9.0, -2.5, 3.1), (15.0, 3.5, 3.0), (24.0, -6.0, 0.6)] {
                         let at = world::road_point(x + dx, dz);
@@ -332,6 +336,10 @@ impl Smoke {
                 134 => {
                     game.drone.pos = crate::math::Vec3::from_xz(world::road_point(426.0, 0.0), 7.0) - crate::math::Vec3::new(4.0, 0.0, 0.0);
                     game.drone.pitch = -0.28;
+                }
+                135 => {
+                    game.toast = None;
+                    input.shoot = true;
                 }
                 136 => self.shot("drone"),
                 138 => {

@@ -10,6 +10,10 @@ pub const SLOWEST: f32 = 0.55;
 /// The UFO won't lift off with more than this (it would make every getaway free).
 pub const UFO_MAX_KG: f32 = 10.0;
 
+/// Money sacks lying in the lot and along the Strip.
+pub const SACK_CASH: u32 = 40;
+pub const SACK_KG: f32 = 0.3;
+
 // ---- wanted level ----
 pub const MAX_STARS: u8 = 3;
 /// Seconds out of every cop's sight to lose one star (frozen inside buildings).
@@ -47,6 +51,10 @@ pub const DRONE_RANGE: f32 = 120.0;
 pub const DRONE_CRASH: f32 = 9.0;
 pub const HONK_NOISE: f32 = 40.0;
 pub const HONK_COOLDOWN: f32 = 4.0;
+pub const DRONE_GUN_COOLDOWN: f32 = 0.25;
+pub const DRONE_GUN_RANGE: f32 = 60.0;
+/// Battery seconds each shot uses.
+pub const DRONE_GUN_COST: f32 = 0.4;
 pub const TAG_RANGE: f32 = 60.0;
 pub const TAG_SECS: f32 = 25.0;
 pub const PARCEL_CASH: u32 = 200;

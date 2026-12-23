@@ -24,6 +24,7 @@ pub struct Drone {
     /// Where the gift it is carrying used to hang.
     pub carrying: Option<Vec3>,
     pub honk_cd: f32,
+    pub shoot_cd: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +37,7 @@ pub enum DroneEvent {
 impl Drone {
     pub fn new(battery_level: u32) -> Drone {
         let b = DRONE_BATTERY + DRONE_BATTERY_PER_LEVEL * battery_level as f32;
-        Drone { pos: Vec3::ZERO, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, bank: 0.0, battery: b, battery_max: b, active: false, wrecked: false, carrying: None, honk_cd: 0.0 }
+        Drone { pos: Vec3::ZERO, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, bank: 0.0, battery: b, battery_max: b, active: false, wrecked: false, carrying: None, honk_cd: 0.0, shoot_cd: 0.0 }
     }
 
     pub fn launch(&mut self, from: Vec3, yaw: f32) {
@@ -60,6 +61,7 @@ impl Drone {
 
     pub fn fly(&mut self, input: &Input, dt: f32, obstacles: &[Obb], ground: f32, body: Vec2) -> Option<DroneEvent> {
         self.honk_cd = (self.honk_cd - dt).max(0.0);
+        self.shoot_cd = (self.shoot_cd - dt).max(0.0);
         self.battery = (self.battery - dt).max(0.0);
         self.yaw += input.look_dx * 0.0025;
         self.pitch = (self.pitch - input.look_dy * 0.0025).clamp(-1.3, 1.0);
