@@ -2,7 +2,7 @@
 //!
 //! State machine per zombie:
 //!   Walking --(shot / hit by car)--> Dead   (stays down for good)
-use crate::collision::{ray_sphere, resolve_circle, Obb};
+use crate::collision::{ray_sphere, resolve_circle, steer_clear, Obb};
 use crate::math::{Color, Vec2, Vec3};
 use crate::platform::rand_range;
 
@@ -29,6 +29,8 @@ pub struct Zombie {
     pub phase: f32, // walk-cycle phase, for animation
     pub wander_dir: f32,
     pub wander_t: f32,
+    /// Which way round obstacles it is going (see `steer_clear`).
+    side: f32,
     pub shirt: Color,
 }
 
@@ -53,6 +55,7 @@ impl Zombie {
             phase: rand_range(0.0, std::f32::consts::TAU),
             wander_dir: rand_range(0.0, std::f32::consts::TAU),
             wander_t: 0.0,
+            side: 1.0,
             shirt: shirts[(rand_range(0.0, 5.0) as usize) % 5],
         }
     }
@@ -100,7 +103,8 @@ impl Zombie {
             // Shamble toward the target, weaving a little so they look drunk.
             let weave = (self.phase * 0.5).sin() * 0.35;
             let heading = to_target.y.atan2(to_target.x) + weave;
-            desired = Vec2::from_yaw(heading) * self.speed;
+            let path = Vec2::from_yaw(heading) * dist;
+            desired = steer_clear(self.pos, path, RADIUS, obstacles, &mut self.side) * self.speed;
         } else {
             // Idle wander: pick a direction, walk slowly, pick another.
             self.wander_t -= dt;

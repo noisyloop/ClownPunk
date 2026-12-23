@@ -1,4 +1,4 @@
-//! A tiny plain-text save file: best score and lifetime stats.
+//! A tiny plain-text save file: banked money, upgrades, best score and lifetime stats.
 //!
 //! Lives in `$CLOWNPUNK_SAVE` if set, else `$XDG_DATA_HOME/clownpunk/save.txt`
 //! or `~/.local/share/clownpunk/save.txt` (`%APPDATA%\clownpunk\save.txt` on Windows).
@@ -11,7 +11,13 @@ pub struct Save {
     pub best_combo: u32,
     pub total_saucers: u32,
     pub runs: u32,
+    /// Loot banked at the finish arch and not spent yet.
+    pub money: u32,
+    /// Level of each `heist::Upgrade`, in `Upgrade::ALL` order.
+    pub upgrades: [u32; 5],
 }
+
+const UPGRADE_KEYS: [&str; 5] = ["up_bag", "up_board", "up_heart", "up_turbo", "up_battery"];
 
 fn path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("CLOWNPUNK_SAVE") {
@@ -42,14 +48,24 @@ pub fn parse(text: &str) -> Save {
             "best_combo" => s.best_combo = v,
             "total_saucers" => s.total_saucers = v,
             "runs" => s.runs = v,
-            _ => {}
+            "money" => s.money = v,
+            k => {
+                // Clamped, so a hand-edited file can't ask for a level that doesn't exist.
+                if let Some(i) = UPGRADE_KEYS.iter().position(|u| *u == k) {
+                    s.upgrades[i] = v.min(crate::config::UPGRADES[i].1);
+                }
+            }
         }
     }
     s
 }
 
 pub fn render(s: &Save) -> String {
-    format!("high_score={}\nbest_combo={}\ntotal_saucers={}\nruns={}\n", s.high_score, s.best_combo, s.total_saucers, s.runs)
+    let mut out = format!("high_score={}\nbest_combo={}\ntotal_saucers={}\nruns={}\nmoney={}\n", s.high_score, s.best_combo, s.total_saucers, s.runs, s.money);
+    for (k, v) in UPGRADE_KEYS.iter().zip(s.upgrades) {
+        out += &format!("{k}={v}\n");
+    }
+    out
 }
 
 pub fn load() -> Save {
@@ -102,16 +118,17 @@ mod tests {
 
     #[test]
     fn round_trips_and_ignores_garbage() {
-        let s = Save { high_score: 1234, best_combo: 5, total_saucers: 77, runs: 3 };
+        let s = Save { high_score: 1234, best_combo: 5, total_saucers: 77, runs: 3, money: 4200, upgrades: [1, 2, 1, 3, 0] };
         assert_eq!(parse(&render(&s)), s);
         assert_eq!(parse("nonsense\nhigh_score=abc\nruns=2\n"), Save { runs: 2, ..Default::default() });
+        assert_eq!(parse("up_heart=999").upgrades[2], crate::config::UPGRADES[2].1, "levels are clamped");
     }
 
     #[test]
     fn store_replaces_the_file_atomically() {
         let dir = std::env::temp_dir().join(format!("clownpunk-save-test-{}", std::process::id()));
         let file = dir.join("save.txt");
-        let s = Save { high_score: 9, best_combo: 2, total_saucers: 4, runs: 1 };
+        let s = Save { high_score: 9, best_combo: 2, total_saucers: 4, runs: 1, ..Default::default() };
         store_to(&file, &s);
         store_to(&file, &Save { runs: 2, ..s });
         assert_eq!(load_from(&file), Save { runs: 2, ..s });

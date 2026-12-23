@@ -284,6 +284,90 @@ impl Smoke {
                     let theme = crate::interior::Theme::ALL[((f - 46) / 6) as usize];
                     self.shot(&format!("in_{theme:?}").to_lowercase());
                 }
+                // The heist: cops, a roadblock, the drone, then every menu.
+                120 => {
+                    game.leave_building();
+                    let x = 430.0;
+                    game.player.pos = world::road_point(x, 0.0);
+                    game.player.yaw = world::road_yaw(x);
+                    game.player.pitch = 0.0;
+                    game.zombies.clear();
+                    game.cops.clear();
+                    game.world.statics.retain(|o| !(o.height < 10.0 && o.center.x > x - 20.0 && o.center.x < x + 60.0));
+                    game.world.props.retain(|p| !(p.pos.x > x - 20.0 && p.pos.x < x + 60.0 && !matches!(p.kind, world::PropKind::Streetlight | world::PropKind::Palm)));
+                    game.zone_fade = 0.0;
+                    game.bag.add(1240, 15.0);
+                    game.wanted.stars = 2;
+                    for (dx, dz, yaw) in [(9.0, -2.5, 3.1), (15.0, 3.5, 3.0), (24.0, -6.0, 0.6)] {
+                        let at = world::road_point(x + dx, dz);
+                        let mut c = crate::cops::Cop::new(at, at);
+                        c.yaw = yaw;
+                        game.cops.push(c);
+                    }
+                    game.cops[2].investigate(world::road_point(x + 40.0, 0.0));
+                }
+                124 => self.shot("cops"),
+                126 => game.wanted.stars = 3,
+                128 => {
+                    if let Some(rx) = game.roadblock.as_ref().map(|r| r.x) {
+                        game.cops.clear();
+                        game.player.pos = world::road_point(rx - 18.0, 0.0);
+                        game.player.yaw = world::road_yaw(rx - 10.0);
+                    }
+                }
+                130 => self.shot("roadblock"),
+                132 => {
+                    game.roadblock = None;
+                    game.wanted.stars = 0;
+                    game.cops.clear();
+                    let x = 430.0;
+                    game.player.pos = world::road_point(x, 0.0);
+                    game.player.yaw = world::road_yaw(x);
+                    let at = world::road_point(x + 26.0, 3.0);
+                    game.cops.push(crate::cops::Cop::new(at, at + Vec2::new(8.0, 0.0)));
+                    game.cops[0].tagged = 20.0;
+                    game.parcels = vec![crate::math::Vec3::from_xz(world::road_point(x + 13.0, -4.0), 6.0)];
+                    input.drone = true;
+                }
+                134 => {
+                    game.drone.pos = crate::math::Vec3::from_xz(world::road_point(426.0, 0.0), 7.0) - crate::math::Vec3::new(4.0, 0.0, 0.0);
+                    game.drone.pitch = -0.28;
+                }
+                136 => self.shot("drone"),
+                138 => {
+                    input.drone = true;
+                    if let Some(di) = game.world.doors.iter().position(|d| d.theme == crate::interior::Theme::Casino) {
+                        game.cleared[di] = false;
+                        game.enter_building(di);
+                        game.zombies.clear();
+                        game.player.pos = crate::interior::CENTRE + Vec2::new(24.0, 0.0);
+                    }
+                }
+                139 => {
+                    game.zone_fade = 0.0;
+                    self.shot("vault");
+                }
+                141 => {
+                    game.player.pos = crate::interior::CENTRE + crate::interior::CASINO_VAULT - Vec2::new(1.0, 0.0);
+                    for _ in 0..(7 * 60) {
+                        game.update(&Input::default(), 1.0 / 60.0);
+                        game.player.health = 3;
+                    }
+                    game.player.pos = crate::interior::CENTRE + Vec2::new(27.0, 0.0);
+                    game.player.yaw = std::f32::consts::PI;
+                }
+                143 => self.shot("alarm"),
+                145 => {
+                    game.busted = true;
+                    game.player.health = 0;
+                }
+                147 => self.shot("busted"),
+                149 => {
+                    game.save.money = 1900;
+                    game.save.upgrades = [2, 1, 0, 3, 0];
+                    input.shop = true;
+                }
+                151 => self.shot("shop"),
                 _ => {}
             }
         }

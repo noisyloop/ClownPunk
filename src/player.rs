@@ -33,6 +33,10 @@ pub struct Player {
     pub turbo_on: bool,
     turbo_locked: bool,
     pub health: i32,
+    pub max_health: i32,
+    /// Speed multiplier (board upgrade x weight of the loot) and turbo tank size.
+    pub pace: f32,
+    pub tank: f32,
     pub hurt_timer: f32,   // invulnerability after a hit
     pub damage_flash: f32, // red screen flash
     pub shoot_cd: f32,
@@ -57,6 +61,9 @@ impl Player {
             turbo_on: false,
             turbo_locked: false,
             health: MAX_HEALTH,
+            max_health: MAX_HEALTH,
+            pace: 1.0,
+            tank: 1.0,
             hurt_timer: 0.0,
             damage_flash: 0.0,
             shoot_cd: 0.0,
@@ -122,8 +129,8 @@ impl Player {
             self.turbo_locked = false;
         }
         self.turbo_on = input.turbo && !self.turbo_locked && self.turbo > 0.0;
-        self.turbo = if self.turbo_on { (self.turbo - 0.28 * dt).max(0.0) } else { (self.turbo + 0.16 * dt).min(1.0) };
-        let max_speed = if self.turbo_on { TURBO_TOP_SPEED } else { TOP_SPEED };
+        self.turbo = if self.turbo_on { (self.turbo - 0.28 / self.tank * dt).max(0.0) } else { (self.turbo + 0.16 * dt).min(1.0) };
+        let max_speed = if self.turbo_on { TURBO_TOP_SPEED } else { TOP_SPEED } * self.pace;
         let accel = if self.turbo_on { 16.0 } else { 7.0 };
 
         // 1) Steering: A/D rotate the heading (mouse already did in `look`).
@@ -190,7 +197,7 @@ impl Player {
         self.bob += self.speed() * dt * 0.9;
     }
 
-    /// Take a zombie hit: lose a heart and get knocked away. Returns false if
+    /// Take a hit from a zombie or a cop: lose a heart and get knocked away. Returns false if
     /// still invulnerable from a previous hit.
     pub fn hurt(&mut self, away: Vec2) -> bool {
         if self.hurt_timer > 0.0 {

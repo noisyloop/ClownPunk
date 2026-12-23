@@ -22,6 +22,9 @@ const READY_SECS: f32 = 3.0;
 const LOST_SECS: f32 = 3.0;
 /// Base reward for winning an activity (the casino vault pays exactly this).
 pub const WIN_POINTS: u32 = 500;
+/// Casino: seconds next to the vault to crack it, then seconds to get back out.
+pub const CRACK_SECS: f32 = 6.0;
+pub const LOCKDOWN_SECS: f32 = 30.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
@@ -43,6 +46,8 @@ pub enum Event {
     SpawnZombie(Vec2),
     /// Knock down every zombie inside (sunrise in the haunted hotel).
     ClearZombies,
+    /// The casino alarm went off: guards and stars.
+    Alarm,
     /// The activity was beaten: pay out this many points.
     Won(u32),
 }
@@ -161,7 +166,8 @@ pub struct Bird {
 
 #[derive(Clone, Debug)]
 pub enum St {
-    Heist,
+    /// Seconds spent cracking the vault, then seconds left until lockdown.
+    Heist { crack: f32, alarm: Option<f32> },
     Dance { tile: (i32, i32), beat: f32, beat_len: f32 },
     Gallery { targets: Vec<Target>, spawn: f32 },
     Barista { order: usize, cup: Vec<usize>, patience: f32, patience_max: f32 },
@@ -243,7 +249,7 @@ pub struct Activity {
 impl Activity {
     pub fn new(theme: Theme, solids: &[Obb]) -> Activity {
         let (goal, time_limit, max_strikes) = match theme {
-            Theme::Casino => (theme.zombies() as u32, 0.0, 0),
+            Theme::Casino => (1, 0.0, 0),
             Theme::Club => (12, 0.0, 3),
             Theme::Arcade => (15, 45.0, 3),
             Theme::Coffee => (5, 0.0, 3),
@@ -265,14 +271,14 @@ impl Activity {
             strikes: 0,
             max_strikes,
             time_limit,
-            st: St::Heist,
+            st: St::Haunted { spawn: 0.0 }, // `reset` sets the real one
             solids: solids.to_vec(),
             half: theme.half(),
             events: Vec::new(),
         };
         a.reset();
         if theme == Theme::Casino {
-            a.phase = Phase::Play; // the zombies are already coming
+            a.phase = Phase::Play; // no countdown: a few zombies are already coming
         }
         a
     }
@@ -296,7 +302,7 @@ impl Activity {
 
     pub fn howto(&self) -> &'static str {
         match self.theme {
-            Theme::Casino => "Shoot every zombie to crack the vault!",
+            Theme::Casino => "Stand by the vault at the far end to crack it, then run for the exit!",
             Theme::Club => "Skate onto the glowing tile before the beat runs out. 12 steps!",
             Theme::Arcade => "Shoot 15 zombie targets in 45 s. Don't hit the clowns!",
             Theme::Coffee => "Press E at the stations in the order shown, then serve at the counter.",
@@ -327,7 +333,7 @@ impl Activity {
         self.strikes = 0;
         self.clock = self.time_limit;
         self.st = match self.theme {
-            Theme::Casino => St::Heist,
+            Theme::Casino => St::Heist { crack: 0.0, alarm: None },
             Theme::Club => St::Dance { tile: (4, 2), beat: 4.0, beat_len: 3.4 },
             Theme::Arcade => St::Gallery { targets: Vec::new(), spawn: 0.0 },
             Theme::Coffee => St::Barista { order: 1, cup: Vec::new(), patience: 32.0, patience_max: 32.0 },
@@ -417,8 +423,29 @@ impl Activity {
         }
         let half = self.half;
         match &mut self.st {
-            St::Heist => {
-                self.count = self.goal.saturating_sub(ctx.zombies_left as u32);
+            St::Heist { crack, alarm: None } => {
+                // Stepping away doesn't lose progress.
+                if ctx.pos.dist(CENTRE + interior::CASINO_VAULT) < 4.0 {
+                    let before = (*crack * 2.0) as i32;
+                    *crack += dt;
+                    if (*crack * 2.0) as i32 != before {
+                        out.sfx(Sfx::Switch, 0.5);
+                    }
+                }
+                if *crack >= CRACK_SECS {
+                    self.st = St::Heist { crack: CRACK_SECS, alarm: Some(LOCKDOWN_SECS) };
+                    out.pop(Vec3::from_xz(CENTRE + interior::CASINO_VAULT, 3.0), "VAULT OPEN!");
+                    out.ev.push(Event::Alarm);
+                    out.say("ALARM! Get to the exit before the lockdown!", 4.0);
+                }
+            }
+            St::Heist { alarm: Some(left), .. } => {
+                *left -= dt;
+                if ctx.pos.dist(local(-half.x + 1.2, 0.0)) < 5.0 {
+                    out.gain += 1;
+                } else if *left <= 0.0 {
+                    self.lose("LOCKDOWN!");
+                }
             }
             St::Dance { tile, beat, beat_len } => {
                 *beat -= dt;
@@ -981,7 +1008,7 @@ impl Activity {
     /// One status line: progress, clock and mistakes.
     pub fn status(&self) -> String {
         let unit = match self.theme {
-            Theme::Casino => "zombies",
+            Theme::Casino => "vault",
             Theme::Club => "steps",
             Theme::Arcade => "targets",
             Theme::Coffee => "drinks served",
@@ -994,6 +1021,12 @@ impl Activity {
             Theme::Haunted => "seconds survived",
             Theme::PetShop => "chickens",
         };
+        if let St::Heist { crack, alarm } = &self.st {
+            return match alarm {
+                Some(left) => format!("GET OUT!    LOCKDOWN IN {:.0}", left.max(0.0).ceil()),
+                None => format!("Crack the vault    {:.0}%", (crack / CRACK_SECS * 100.0).min(100.0)),
+            };
+        }
         let mut s = if self.theme == Theme::Bank { "Reach the vault".to_owned() } else { format!("{} / {} {unit}", self.count.min(self.goal), self.goal) };
         if self.time_limit > 0.0 {
             s += &format!("    TIME {:.0}", self.clock.max(0.0).ceil());
@@ -1155,6 +1188,30 @@ mod tests {
     fn every_theme_has_its_own_activity() {
         let titles: std::collections::HashSet<&str> = Theme::ALL.iter().map(|t| Activity::new(*t, &solids(*t)).title()).collect();
         assert_eq!(titles.len(), Theme::ALL.len());
+    }
+
+    #[test]
+    fn casino_cracks_the_vault_then_wins_at_the_exit_or_locks_down() {
+        let vault = CENTRE + interior::CASINO_VAULT;
+        let exit = local(-Theme::Casino.half().x + 1.2, 0.0);
+        let cracked = || {
+            let mut a = Activity::new(Theme::Casino, &solids(Theme::Casino));
+            a.update(&ctx(exit));
+            assert!(!a.won(), "nothing to escape with yet");
+            for _ in 0..(CRACK_SECS * 60.0) as usize + 2 {
+                a.update(&ctx(vault));
+            }
+            assert_eq!(a.events.iter().filter(|e| **e == Event::Alarm).count(), 1);
+            a
+        };
+        let mut a = cracked();
+        a.update(&ctx(exit));
+        assert!(a.won() && won_points(&a).is_some());
+        let mut a = cracked();
+        for _ in 0..(LOCKDOWN_SECS * 60.0) as usize + 2 {
+            a.update(&ctx(vault));
+        }
+        assert!(matches!(a.phase, Phase::Lost(_)));
     }
 
     #[test]

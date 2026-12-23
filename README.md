@@ -4,14 +4,12 @@
 
 <h1 align="center">ClownPunk</h1>
 
-**ClownPunk** is a small offline first-person 3D game written in Rust, with a punk
-soundtrack. You are a clown on a skateboard. Green zombies shamble after you through a parking lot. Shoot them
-with a wobbly toy pistol (or run them over), jump in any car, then drive the neon
-Las-Vegas-style Strip to the finish arch. The road winds left and right, jump
-ramps launch your car into the air (with a guaranteed clear landing), Shift
-gives you turbo, a crew of clown friends fights alongside you, and when the
-zombies close in you can unleash your clown-laser super power. A run takes
-about 5 minutes.
+**ClownPunk** is a small offline first-person 3D heist game written in Rust, with a punk
+soundtrack. You are a clown on a skateboard. Break into the glowing buildings along a neon
+Las-Vegas-style Strip, beat whatever is going on inside and stuff your bag with loot, then
+jump in a car and race it to the finish arch. Every robbery brings more cops, a heavy bag
+slows you down, and if you get caught (or eaten: there are zombies too) you drop the lot.
+Bank the money and spend it on upgrades between runs.
 
 Everything is drawn with coloured boxes and rounded blobs, and the music is
 synthesised at startup: no asset files, no textures, no samples. The only
@@ -23,6 +21,22 @@ GL drawing, audio, random numbers).
 <p align="center">
   <img src="docs/title.png" alt="The ClownPunk title screen" width="720"><br>
   <sub>The title screen, over the parking lot.</sub>
+</p>
+<p align="center">
+  <img src="docs/cops.png" alt="Two cops chasing, with their vision cones on the road" width="720"><br>
+  <sub>Wanted. The red lines are what the cops can see.</sub>
+</p>
+<p align="center">
+  <img src="docs/heist.png" alt="The casino alarm: run for the exit" width="720"><br>
+  <sub>The casino: crack the vault, set off the alarm, get out before the lockdown.</sub>
+</p>
+<p align="center">
+  <img src="docs/drone.png" alt="Flying the drone over your own body" width="720"><br>
+  <sub>The honking drone. That's you down there.</sub>
+</p>
+<p align="center">
+  <img src="docs/shop.png" alt="The upgrade shop" width="720"><br>
+  <sub>Banked loot buys upgrades.</sub>
 </p>
 <p align="center">
   <img src="docs/skate.png" alt="Skating down the neon Strip and shooting a zombie" width="720"><br>
@@ -61,7 +75,7 @@ Linux only. Unpack and run `clownpunk`:
 
 | System | Download |
 |--------|----------|
-| Linux (64-bit) | [clownpunk-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-linux-x64.zip) (0.4.0) |
+| Linux (64-bit) | [clownpunk-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-linux-x64.zip) (0.8.0) |
 
 All releases: <https://github.com/noisyloop/ClownPunk/releases> (each release also lists SHA256 checksums in `SHA256SUMS.txt`).
 
@@ -105,7 +119,18 @@ turn the music off.
 | **Esc**                | pause / resume                             | pause / resume          |
 | **R**                  | restart (pause, Game Over and Win screens) | same                    |
 | **M**                  | music on / off                             | same                    |
-| **Q**                  | quit (title and pause screens)             | same                    |
+| **Q**                  | launch the drone (in menus: quit)          | -                       |
+| **B**                  | upgrade shop (title and end screens; **1-5** buy) | same             |
+
+### Flying the drone
+
+| Key / mouse   | In the drone                                            |
+|---------------|---------------------------------------------------------|
+| **Mouse**, **W A S D** | look and fly (it levels itself and coasts)     |
+| **Space** / **C** | climb / descend                                     |
+| **Left click**| tag the cop you're aiming at: you see them through walls for 25 s |
+| **E**         | honk: every cop within 40 m goes to look                |
+| **Q**         | back to your body                                       |
 
 ### Flying the UFO
 
@@ -122,6 +147,28 @@ turn the music off.
 | **F**         | land (descend to about 3 m) and step out                |
 
 ## How to play
+
+### The heist
+
+* **Rob buildings.** Beat the activity behind a glowing door and its loot goes in your bag:
+  $300 for the donut shop, up to about $1,500 for the casino.
+* **Weight.** The bag holds 25 kg. The fuller it is, the slower you skate (cars don't
+  mind). The UFO won't lift more than 10 kg.
+* **Bank it.** Cross the finish arch in a car (or a lightly loaded UFO) and the money is
+  yours for good. Lose all your hearts, restart or quit and the whole bag is gone.
+* **Wanted level.** Each robbery adds a star, up to 3 (the casino adds 2). More stars
+  mean more and faster cops, and at 3 there are **roadblocks**: aim for the gap. Stay out of
+  every cop's sight for 12 s to lose a star. The timer stops while you're in a building.
+* **Cops** see 28 m ahead in a cone, but not through walls, and they hear your pistol.
+  They patrol, investigate noises, chase, search where they last saw you and give up. A
+  tackle costs a heart, and they drag you out of a stopped car. The pistol and the lasers
+  stun them for 5 s, a car for 10 s (and another star). Your crew leaves cops alone.
+* **The drone.** 45 s of battery (it recharges slowly), 120 m of range. It can fetch the gifts
+  hanging from balloons ($200 each): fly them back to your body. Your body stays behind and
+  can be attacked. Hit a wall at speed, or fly low past a cop, and it's wrecked for the run.
+* **Upgrades.** Bigger bag, faster board, extra heart, longer turbo, bigger drone battery.
+
+### Everything else
 
 1. **Parking lot.** 6-8 zombies chase you. They are slower than your top speed
    but faster than you when you stand still, so keep moving. A zombie that
@@ -148,7 +195,7 @@ turn the music off.
 8. **Your crew.** Two clowns start with you. More stand waving along the Strip
    (yellow beam, "JOIN US!"): skate or drive within about 9 m to recruit them,
    up to 8. On foot they hover around you; when you drive they climb onto the
-   car (trunk, fenders, roof). Either way they shoot the nearest zombie.
+   car (trunk, fenders, roof). Either way they shoot the nearest zombie. On foot they keep behind you, out of your line of fire.
 9. **Clown lasers.** The power bar fills over time, with kills and with big
    jumps. When 3 or more zombies are around you, **SURROUNDED!** flashes: press
    **right click** (or **G**) and your eyes fire a ring of lasers that kills every
@@ -180,7 +227,7 @@ turn the music off.
     can't see. Damaged raiders show a health bar; the crosshair flashes an X on a hit (red on
     a kill) and big kills freeze the game for a blink.
 16. **Score and saves.** Points for every kill (zombies 10, saucers 50-100 x type x combo).
-    The best score, best combo and run count are saved to `~/.local/share/clownpunk/save.txt`
+    Your money, upgrades, best score, best combo and run count are saved to `~/.local/share/clownpunk/save.txt`
     (`%APPDATA%` on Windows, or `$CLOWNPUNK_SAVE`). The Game Over and Win screens show a summary.
     **M** mutes the music and the sound effects (all synthesised in code).
 17. **Buildings.** Twelve buildings along the Strip have a glowing **door** in the sidewalk
@@ -190,7 +237,7 @@ turn the music off.
 
     | Building | Activity | How to win |
     |----------|----------|------------|
-    | Casino | **Vault Heist** | Shoot every zombie to crack the vault. |
+    | Casino | **Vault Heist** | Stand by the vault for 6 s to crack it. The alarm brings guards: reach the exit within 30 s. |
     | Nightclub | **Dance-Off** | Skate onto the glowing tile before the beat runs out, 12 times (3 misses allowed). |
     | Arcade | **Shooting Gallery** | Shoot 15 zombie cut-outs sliding along the rails in 45 s. Don't shoot the clowns! |
     | Coffee shop | **Barista Rush** | Press **E** at the stations (espresso, milk, chocolate, whipped cream) in the order of the drink, then serve it at the counter. 5 drinks; customers get impatient. |
@@ -228,6 +275,11 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/car.rs` | Arcade **car driving**, the **turbo** tank, and **ramp jumps** (height, gravity, landing assist). |
 | `src/ufo.rs` | **Flying saucers**: your UFO's flight model, wild saucer wandering, and the **collision-avoidance AI** (`avoidance`). |
 | `src/allies.rs` | Your **clown crew**: follow / ride / shoot. |
+| `src/config.rs` | **Every tuning number for the heist**: loot, cops, drone, upgrade prices. |
+| `src/heist.rs` | The heist **rules**: loot bag, wanted level, upgrade shop. |
+| `src/cops.rs` | Cop **AI** (patrol / investigate / chase / search / return / stunned) and vision. |
+| `src/drone.rs` | The **drone**: flight, battery, signal, crashing. |
+| `src/state/crime.rs` | Connects all of that to the world: robberies, police response, roadblocks, tagging. |
 | `src/zombies.rs` | Zombie **AI states** (walking / dead) and bullet hit volumes. |
 | `src/world.rs` | The static level: lot, the **winding Strip** (`road_z`), **ramps**, casinos, lamps, palms, obstacles. |
 | `src/collision.rs` | **Collision and raycasting**: circle-vs-oriented-box push-out, ray-vs-box (slab), ray-vs-sphere. |
@@ -302,6 +354,6 @@ CLOWN_AUTOSHOT=/tmp/shot xvfb-run -a ./target/release/clownpunk
 
 * The renderer draws the latest simulation state without interpolating between
   fixed ticks, so on very high refresh rates motion can look slightly steppy.
-* Zombie pathing is "walk at the target and slide along walls"; they can get
-  stuck behind big obstacles.
-* No sound, no save data, no gamepad.
+* Zombies and cops steer around single obstacles but don't plan routes, so a dead
+  end can still trap them.
+* No gamepad.

@@ -37,10 +37,16 @@ pub enum Sfx {
     Pins,
     /// A rubber chicken squeak.
     Squeak,
+    /// Wanted level went up.
+    Siren,
+    /// The drone's clown horn.
+    Honk,
+    /// Loot in the bag.
+    Cash,
 }
 
 impl Sfx {
-    pub const ALL: [Sfx; 25] = [
+    pub const ALL: [Sfx; 28] = [
         Sfx::Pistol,
         Sfx::Cannon,
         Sfx::Spread,
@@ -66,6 +72,9 @@ impl Sfx {
         Sfx::Pop,
         Sfx::Pins,
         Sfx::Squeak,
+        Sfx::Siren,
+        Sfx::Honk,
+        Sfx::Cash,
     ];
 }
 
@@ -241,6 +250,24 @@ pub fn render(s: Sfx) -> Vec<f32> {
                 v * 0.4 * (t / 0.02).min(1.0) * (1.0 - t / 0.21)
             })
         }
+        Sfx::Siren => {
+            let mut ph = 0.0f32;
+            gen(0.95, move |t| {
+                ph += (780.0 + 320.0 * (t * 2.1 * TAU).sin()) / SAMPLE_RATE as f32;
+                (ph * TAU).sin() * 0.4 * (t / 0.05).min(1.0) * (1.0 - t / 0.96)
+            })
+        }
+        Sfx::Honk => gen(0.5, move |t| {
+            // Two reedy toots, the second lower.
+            let (f, k) = if t < 0.2 { (330.0, t / 0.2) } else { (262.0, (t - 0.2) / 0.3) };
+            let v = (t * f * TAU).sin() + 0.6 * (t * f * 2.0 * TAU).sin() + 0.4 * (t * f * 3.0 * TAU).sin();
+            v * 0.35 * (k * 12.0).min(1.0) * (1.0 - k)
+        }),
+        Sfx::Cash => gen(0.45, move |t| {
+            let click = nz.next() * 0.4 * exp(t, 0.01);
+            let ring = if t > 0.08 { ((t * 2093.0 * TAU).sin() + (t * 2637.0 * TAU).sin()) * 0.25 * exp(t - 0.08, 0.12) } else { 0.0 };
+            click + ring
+        }),
     }
 }
 

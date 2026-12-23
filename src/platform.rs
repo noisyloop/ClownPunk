@@ -83,7 +83,9 @@ pub struct Input {
     pub restart: bool,  // (edge) R
     pub quit: bool,     // (edge) Q, only acted upon in menus
     pub music: bool,    // (edge) M, toggles the music
-    pub weapon: u8,     // (edge) 1/2/3 selects a UFO weapon (0 = none)
+    pub drone: bool,    // (edge) Q while playing: launch / recall the drone
+    pub shop: bool,     // (edge) B, opens the upgrade shop from menus
+    pub weapon: u8,     // (edge) 1/2/3 selects a UFO weapon, 1-5 buys an upgrade (0 = none)
     pub weapon_step: i8, // (edge) mouse wheel: +1 next / -1 previous weapon
     /// Mouse movement this frame in pixels (+x right, +y down); 0 unless captured.
     pub look_dx: f32,
@@ -105,6 +107,8 @@ impl Input {
         self.restart = false;
         self.quit = false;
         self.music = false;
+        self.drone = false;
+        self.shop = false;
         self.weapon = 0;
         self.weapon_step = 0;
         self.look_dx = 0.0;
@@ -173,15 +177,12 @@ pub fn poll_input() -> Input {
         restart: is_key_pressed(KeyCode::R),
         quit: is_key_pressed(KeyCode::Q),
         music: is_key_pressed(KeyCode::M),
-        weapon: if is_key_pressed(KeyCode::Key1) {
-            1
-        } else if is_key_pressed(KeyCode::Key2) {
-            2
-        } else if is_key_pressed(KeyCode::Key3) {
-            3
-        } else {
-            0
-        },
+        drone: is_key_pressed(KeyCode::Q),
+        shop: is_key_pressed(KeyCode::B),
+        weapon: [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5]
+            .iter()
+            .position(|k| is_key_pressed(*k))
+            .map_or(0, |i| i as u8 + 1),
         weapon_step: {
             let w = mouse_wheel().1;
             if w > 0.0 { 1 } else if w < 0.0 { -1 } else { 0 }
@@ -466,6 +467,17 @@ pub fn draw_circle(x: f32, y: f32, r: f32, color: Color) {
 }
 pub fn draw_ring(x: f32, y: f32, r: f32, thick: f32, color: Color) {
     mq::shapes::draw_circle_lines(x, y, r, thick, to_mq(color));
+}
+/// A filled five-pointed star.
+pub fn draw_star(x: f32, y: f32, r: f32, color: Color) {
+    let point = |i: usize| {
+        let a = i as f32 * std::f32::consts::TAU / 10.0 - std::f32::consts::FRAC_PI_2;
+        let k = if i.is_multiple_of(2) { r } else { r * 0.45 };
+        mq::math::vec2(x + a.cos() * k, y + a.sin() * k)
+    };
+    for i in 0..10 {
+        mq::shapes::draw_triangle(mq::math::vec2(x, y), point(i), point(i + 1), to_mq(color));
+    }
 }
 /// Text with its baseline at `y`.
 pub fn draw_text(text: &str, x: f32, y: f32, size: f32, color: Color) {

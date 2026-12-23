@@ -142,6 +142,36 @@ pub fn resolve_circle(pos: &mut Vec2, radius: f32, boxes: &[Obb]) -> Vec2 {
     normal_sum
 }
 
+/// Direction to walk toward `to` without bumping into boxes: the straight line
+/// if it's clear, else the smallest detour that is. `side` (+1 / -1) remembers
+/// which way round you were going so you don't dither in front of an obstacle.
+pub fn steer_clear(pos: Vec2, to: Vec2, radius: f32, boxes: &[Obb], side: &mut f32) -> Vec2 {
+    const LOOK: f32 = 3.0;
+    let dir = to.norm();
+    let reach = to.len().min(LOOK);
+    let near: Vec<&Obb> = boxes.iter().filter(|b| (b.center - pos).len() < b.half.len() + radius + LOOK + 0.5).collect();
+    let clear = |d: Vec2| {
+        (1..=4).all(|k| {
+            let p = pos + d * (reach * k as f32 / 4.0);
+            near.iter().all(|b| b.push_out(p, radius + 0.1).is_none())
+        })
+    };
+    if clear(dir) {
+        return dir;
+    }
+    let base = dir.y.atan2(dir.x);
+    for s in [*side, -*side] {
+        for k in 1..=5 {
+            let d = Vec2::from_yaw(base + s * k as f32 * 0.35);
+            if clear(d) {
+                *side = s;
+                return d;
+            }
+        }
+    }
+    dir // boxed in: push on and slide
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

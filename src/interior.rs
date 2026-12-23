@@ -65,7 +65,7 @@ impl Theme {
     /// Zombies waiting inside when you walk in (only the casino heist starts with any).
     pub fn zombies(self) -> usize {
         match self {
-            Theme::Casino => 8,
+            Theme::Casino => 4,
             _ => 0,
         }
     }
@@ -246,6 +246,8 @@ pub const LANE_HALF: f32 = 1.8;
 pub const BELL_X: f32 = 20.0;
 pub const BELL_Z: [f32; 4] = [-6.0, -2.0, 2.0, 6.0];
 pub const BELL_Y: f32 = 4.8;
+/// Casino: where you stand to crack the vault in the east wall.
+pub const CASINO_VAULT: Vec2 = Vec2::new(33.0, 0.0);
 /// Haunted hotel: the coffins the dead climb out of.
 pub const COFFINS: [(f32, f32); 6] = [(12.0, -12.0), (12.0, 12.0), (20.0, -6.0), (20.0, 6.0), (26.0, -14.0), (26.0, 14.0)];
 

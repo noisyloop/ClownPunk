@@ -7,6 +7,9 @@
 //!   2. 2D pass  : HUD, floating labels, and the menu/overlay screens
 use crate::allies::Ally;
 use crate::car::{self, Car};
+use crate::config;
+use crate::cops::{Cop, CopState};
+use crate::heist::Upgrade;
 use crate::math::{Color, Mat3, Vec2, Vec3};
 use crate::platform::{self as p, Mat};
 use crate::player::Player;
@@ -53,6 +56,9 @@ pub fn draw(game: &Game) {
     for (i, c) in game.cars.iter().enumerate() {
         if (c.pos.x - cam.pos.x).abs() < 340.0 {
             draw_car(c, game.drive == Some(i), t);
+            if game.drive != Some(i) {
+                draw_car_beacon(c, t);
+            }
         }
     }
     for u in &game.saucers {
@@ -107,6 +113,23 @@ pub fn draw(game: &Game) {
             draw_ally(a, t);
         }
     }
+    let cones = game.wanted.stars > 0 || game.drone.active;
+    for c in &game.cops {
+        if (c.pos.x - cam.pos.x).abs() < 300.0 {
+            draw_cop(c, cones, t);
+        }
+    }
+    if let Some(r) = &game.roadblock {
+        r.cars.iter().for_each(|c| draw_police_car(c, t));
+    }
+    for pc in &game.parcels {
+        if (pc.x - cam.pos.x).abs() < 300.0 {
+            draw_parcel(*pc, t);
+        }
+    }
+    if game.drone.active {
+        draw_body(game, t);
+    }
     for tr in &game.tracers {
         let k = (tr.ttl / 0.12).clamp(0.0, 1.0);
         let (beam_c, spark_c) = if tr.ally {
@@ -118,8 +141,10 @@ pub fn draw(game: &Game) {
         p::draw_aabb(tr.to, Vec3::new(0.25, 0.25, 0.25), spark_c, Mat::Glow);
     }
     draw_laser_burst(game);
-    if game.mode != Mode::Title {
-        if game.flying {
+    if !matches!(game.mode, Mode::Title | Mode::Shop) {
+        if game.drone.active {
+            draw_viewmodel_drone(game, &cam, t);
+        } else if game.flying {
             draw_viewmodel_ufo(game, &cam);
         } else {
             match game.drive {
@@ -133,6 +158,7 @@ pub fn draw(game: &Game) {
     draw_labels(game);
     match game.mode {
         Mode::Title => draw_title(game),
+        Mode::Shop => draw_shop(game),
         Mode::Playing => draw_hud(game),
         Mode::Paused => {
             draw_hud(game);
@@ -270,6 +296,18 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
     // Floor.
     match it.theme {
         Theme::Casino => {
+            // The vault: a big round door that swings open once cracked.
+            let open = matches!(activity.map(|a| &a.st), None | Some(St::Heist { alarm: Some(_), .. }));
+            let v = c + Vec3::new(hx, 3.0, 0.0);
+            let steel = Color::rgb(0.6, 0.63, 0.7);
+            p::draw_blob(v, Vec3::new(0.3, 3.0, 3.0), &Mat3::IDENTITY, if open { Color::rgb(0.05, 0.04, 0.02) } else { steel.scale(0.6) }, Mat::Lit);
+            if open {
+                p::draw_ball(v - Vec3::new(0.3, 1.8, 0.0), 0.7, YELLOW);
+            }
+            let (dz, dx) = if open { (3.4, -2.4) } else { (0.0, -0.3) };
+            let turn = if open { Mat3::from_yaw(1.2) } else { Mat3::IDENTITY };
+            p::draw_blob(v + Vec3::new(dx, 0.0, dz), Vec3::new(0.3, 2.6, 2.6), &turn, steel, Mat::Lit);
+            p::draw_blob(v + Vec3::new(dx - 0.3, 0.0, dz), Vec3::new(0.2, 0.8, 0.8), &turn, YELLOW, Mat::Lit);
             let (nx, nz) = ((hx / 3.0) as i32, (hz / 3.0) as i32);
             for ix in 0..nx * 2 {
                 for iz in 0..nz * 2 {
@@ -652,7 +690,27 @@ fn draw_activity(a: &Activity, t: f32) {
     let c = Vec3::new(interior::CENTRE.x, 0.0, interior::CENTRE.y);
     let at = |v: Vec2, y: f32| Vec3::new(v.x, y, v.y);
     match &a.st {
-        St::Heist | St::Haunted { .. } => {}
+        St::Haunted { .. } => {}
+        // A ring to stand in, then arrows of light all the way out.
+        St::Heist { crack, alarm } => {
+            if alarm.is_none() {
+                let v = c + Vec3::from_xz(interior::CASINO_VAULT, 0.06);
+                let k = (crack / act::CRACK_SECS).clamp(0.0, 1.0);
+                for i in 0..24 {
+                    let a = i as f32 * TAU / 24.0;
+                    let lit = i as f32 / 24.0 < k;
+                    let col = if lit { Color::rgb(0.3, 1.0, 0.45) } else { YELLOW.scale(0.4 + 0.4 * pulse(t, 5.0, 0.0)) };
+                    p::draw_aabb(v + Vec3::new(a.cos() * 3.6, 0.0, a.sin() * 3.6), Vec3::new(0.5, 0.1, 0.5), col, Mat::Glow);
+                }
+            } else {
+                for i in 0..20 {
+                    let run = (t * 1.5 + i as f32 / 20.0 * 4.0).fract();
+                    let (red, blue) = police_lights(t);
+                    p::draw_aabb(c + Vec3::new(30.0 - i as f32 * 3.2, 0.06, 0.0), Vec3::new(1.4, 0.08, 0.3), neon(4).scale(1.0 - run * 0.7), Mat::Glow);
+                    p::draw_aabb(c + Vec3::new(30.0 - i as f32 * 3.2, 9.0, if i % 2 == 0 { -6.0 } else { 6.0 }), Vec3::new(0.8, 0.3, 0.8), if i % 4 < 2 { red } else { blue }, Mat::Glow);
+                }
+            }
+        }
         St::Dance { tile, beat, beat_len } => {
             if a.phase != Phase::Play {
                 return;
@@ -1203,10 +1261,134 @@ fn draw_car(c: &Car, driven: bool, t: f32) {
             p::draw_box(g + gm.mul_vec(Vec3::new(dx, 0.0, dz)), Vec3::new(sx, 0.05, sz), &gm, glow, Mat::Glow);
         }
     }
-    // Beacon so you can spot a car across the lot.
-    if !driven {
-        let k = 0.55 + 0.45 * pulse(t, 4.0, 0.0);
-        p::draw_aabb(base + Vec3::new(0.0, 7.0, 0.0), Vec3::new(0.5, 10.0, 0.5), Color::rgb(0.3, 1.0, 0.4).scale(k), Mat::Glow);
+}
+
+/// Beacon so you can spot a car across the lot.
+fn draw_car_beacon(c: &Car, t: f32) {
+    let k = 0.55 + 0.45 * pulse(t, 4.0, 0.0);
+    p::draw_aabb(Vec3::from_xz(c.pos, c.y + 7.0), Vec3::new(0.5, 10.0, 0.5), Color::rgb(0.3, 1.0, 0.4).scale(k), Mat::Glow);
+}
+
+/// Red and blue, taking turns.
+fn police_lights(t: f32) -> (Color, Color) {
+    let (r, b) = (Color::rgb(1.0, 0.1, 0.15), Color::rgb(0.15, 0.35, 1.0));
+    if (t * 5.0) as i32 % 2 == 0 {
+        (r, b.scale(0.3))
+    } else {
+        (r.scale(0.3), b)
+    }
+}
+
+/// A roadblock car: blue body, white doors, flashing light bar.
+fn draw_police_car(c: &Car, t: f32) {
+    draw_car(c, false, t);
+    let (base, m) = car_frame(c);
+    let put = |l: Vec3, s: Vec3, col: Color, mat: Mat| p::draw_box(base + m.mul_vec(l), s, &m, col, mat);
+    put(Vec3::new(0.1, 0.7, 0.0), Vec3::new(1.5, 0.6, 2.04), WHITE, Mat::Lit);
+    let (red, blue) = police_lights(t + c.pos.y * 0.03);
+    put(Vec3::new(-0.2, 1.92, -0.4), Vec3::new(0.3, 0.22, 0.7), red, Mat::Glow);
+    put(Vec3::new(-0.2, 1.92, 0.4), Vec3::new(0.3, 0.22, 0.7), blue, Mat::Glow);
+}
+
+/// A cop: blue uniform, peaked cap, big moustache. While you're wanted (or
+/// watching from the drone) the edges of what they can see glow on the ground.
+fn draw_cop(c: &Cop, show_cone: bool, t: f32) {
+    let theta = c.tilt() * FRAC_PI_2;
+    let m = Mat3::from_yaw(c.yaw).mul(&Mat3::rot_z(theta));
+    let origin = Vec3::from_xz(c.pos, 0.2 * theta.sin());
+    let moving = c.up() && c.vel.len() > 0.4;
+    let swing = if moving { c.phase.sin() * 0.7 } else { 0.0 };
+    let bob = if moving { (c.phase * 2.0).sin().abs() * 0.06 } else { 0.0 };
+    let uniform = Color::rgb(0.16, 0.27, 0.75);
+    let navy = Color::rgb(0.08, 0.1, 0.3);
+    let skin = Color::rgb(0.95, 0.72, 0.58);
+    let part = |c: Vec3, s: Vec3, col: Color| p::draw_blob(origin + m.mul_vec(c), s * 0.56, &m, col, Mat::Lit);
+    let limb = |pivot: Vec3, ang: f32, w: f32, col: Color| {
+        let r = Mat3::rot_z(ang);
+        let c = pivot + r.mul_vec(Vec3::new(0.0, -0.36, 0.0));
+        p::draw_blob(origin + m.mul_vec(c), Vec3::new(w, 0.72, w) * 0.56, &m.mul(&r), col, Mat::Lit);
+    };
+    limb(Vec3::new(0.0, 0.72, 0.16), swing, 0.3, navy);
+    limb(Vec3::new(0.0, 0.72, -0.16), -swing, 0.3, navy);
+    part(Vec3::new(0.03, 1.05 + bob, 0.0), Vec3::new(0.56, 0.74, 0.72), uniform); // well-fed on donuts
+    part(Vec3::new(0.05, 0.8 + bob, 0.0), Vec3::new(0.56, 0.12, 0.7), Color::rgb(0.05, 0.05, 0.07));
+    part(Vec3::new(0.3, 1.18 + bob, -0.16), Vec3::new(0.06, 0.16, 0.14), YELLOW);
+    part(Vec3::new(0.03, 1.64 + bob, 0.0), Vec3::new(0.42, 0.44, 0.42), skin);
+    part(Vec3::new(0.25, 1.55 + bob, 0.0), Vec3::new(0.1, 0.09, 0.32), Color::rgb(0.25, 0.13, 0.06));
+    for z in [-0.1f32, 0.1] {
+        part(Vec3::new(0.23, 1.7 + bob, z), Vec3::new(0.05, 0.08, 0.08), Color::rgb(0.05, 0.05, 0.1));
+    }
+    part(Vec3::new(0.0, 1.9 + bob, 0.0), Vec3::new(0.52, 0.2, 0.52), navy);
+    part(Vec3::new(0.25, 1.84 + bob, 0.0), Vec3::new(0.3, 0.05, 0.42), Color::rgb(0.03, 0.03, 0.06));
+    part(Vec3::new(0.25, 1.94 + bob, 0.0), Vec3::new(0.06, 0.12, 0.12), YELLOW);
+    // Arms reach out to grab you in a chase.
+    let reach = if c.state == CopState::Chase { FRAC_PI_2 - 0.2 } else { 0.0 };
+    limb(Vec3::new(0.05, 1.32 + bob, 0.4), reach - swing, 0.22, uniform);
+    limb(Vec3::new(0.05, 1.32 + bob, -0.4), reach + swing, 0.22, uniform);
+    if !c.up() {
+        // Seeing stars.
+        let head = origin + m.mul_vec(Vec3::new(0.0, 1.7, 0.0));
+        for k in 0..3 {
+            let a = t * 4.0 + k as f32 * TAU / 3.0;
+            p::draw_ball(head + Vec3::new(a.cos() * 0.5, 0.45, a.sin() * 0.5), 0.09, YELLOW);
+        }
+    } else if show_cone {
+        let col = match c.state {
+            CopState::Chase => RED,
+            CopState::Investigate | CopState::Search(_) => YELLOW,
+            _ => Color::rgb(0.4, 0.6, 1.0),
+        };
+        let at = |a: f32, r: f32| Vec3::from_xz(c.pos + Vec2::from_yaw(c.yaw + a) * r, 0.06);
+        for s in [-1.0f32, 1.0] {
+            beam(at(s * config::VIEW_HALF, 0.8), at(s * config::VIEW_HALF, config::VIEW_RANGE), 0.07, col);
+        }
+        for k in 0..8 {
+            let a = |k: i32| config::VIEW_HALF * (k as f32 / 4.0 - 1.0);
+            beam(at(a(k), config::VIEW_RANGE), at(a(k + 1), config::VIEW_RANGE), 0.07, col.scale(0.7));
+        }
+    }
+}
+
+/// A gift hanging from a balloon, over the road.
+fn draw_parcel(at: Vec3, t: f32) {
+    let c = at + Vec3::new(0.0, (t * 1.6 + at.x).sin() * 0.3, 0.0);
+    draw_gift(c, t);
+    p::draw_aabb(c + Vec3::new(0.0, 1.2, 0.0), Vec3::new(0.04, 1.4, 0.04), WHITE, Mat::Glow);
+    p::draw_ball(c + Vec3::new(0.0, 2.6, 0.0), 0.8, neon(at.x as usize));
+}
+fn draw_gift(c: Vec3, t: f32) {
+    let m = Mat3::from_yaw(t);
+    p::draw_box(c, Vec3::new(0.8, 0.8, 0.8), &m, YELLOW, Mat::Glow);
+    p::draw_box(c, Vec3::new(0.84, 0.84, 0.2), &m, RED, Mat::Glow);
+    p::draw_box(c, Vec3::new(0.2, 0.84, 0.84), &m, RED, Mat::Glow);
+}
+
+/// You, seen from the drone.
+fn draw_body(g: &Game, t: f32) {
+    let mut a = Ally::new(g.player.pos, true);
+    a.yaw = g.player.yaw;
+    a.y = g.player.ground_y + g.player.hop + 0.15;
+    a.suit = BLUE;
+    a.hair = RED;
+    a.phase = 0.0;
+    draw_ally(&a, t);
+    let m = Mat3::from_yaw(a.yaw);
+    p::draw_box(Vec3::from_xz(a.pos, a.y - 0.05), Vec3::new(1.4, 0.08, 0.45), &m, YELLOW, Mat::Lit);
+}
+
+/// The drone's own nose and front rotors, plus a gift slung underneath.
+fn draw_viewmodel_drone(g: &Game, cam: &CamView, t: f32) {
+    let b = view_basis(cam);
+    let place = |r: f32, u: f32, f: f32| cam.pos + b.z * r + b.y * u + b.x * f;
+    p::draw_blob(place(0.0, -0.6, 0.75), Vec3::new(0.12, 0.05, 0.1), &b, RED, Mat::Lit);
+    for s in [-1.0f32, 1.0] {
+        beam(place(0.0, -0.6, 0.7), place(s * 0.62, -0.36, 0.95), 0.05, Color::rgb(0.25, 0.25, 0.35));
+        let spin = b.mul(&Mat3::rot_y(t * 40.0 * s));
+        p::draw_box(place(s * 0.62, -0.31, 0.95), Vec3::new(0.42, 0.012, 0.035), &spin, WHITE, Mat::Glow);
+        p::draw_box(place(s * 0.62, -0.31, 0.95), Vec3::new(0.035, 0.012, 0.42), &spin, WHITE, Mat::Glow);
+    }
+    if g.drone.carrying.is_some() {
+        draw_gift(g.drone.pos + Vec3::new(0.0, -1.5, 0.0) + Vec3::from_xz(Vec2::from_yaw(cam.yaw) * 1.6, 0.0), 0.0);
     }
 }
 
@@ -1568,10 +1750,15 @@ fn objective(g: &Game) -> String {
     if g.flying {
         return format!("FINISH ARCH {:.0} m away. Shoot the saucers! F = land & exit", (world::FINISH_X - g.ufo.pos.x).max(0.0));
     }
-    if let Some(ci) = g.drive {
-        format!("FINISH ARCH {:.0} m away. Shift = turbo, ramps = air, F = get out", (world::FINISH_X - g.cars[ci].pos.x).max(0.0))
-    } else {
-        "Shoot zombies (click). Press E next to any car to get in and drive".to_owned()
+    if g.drone.active {
+        return "DRONE: scout ahead. Your body is still down there!".to_owned();
+    }
+    let left = |x: f32| (world::FINISH_X - x).max(0.0);
+    match g.drive {
+        Some(ci) if g.bag.cash > 0 => format!("GETAWAY! Finish arch {:.0} m. Shift = turbo, F = get out", left(g.cars[ci].pos.x)),
+        Some(ci) => format!("Find a glowing door to rob. F = get out. Arch {:.0} m", left(g.cars[ci].pos.x)),
+        None if g.bag.cash > 0 => format!("Get the loot to a car and the arch: {:.0} m", left(g.player.pos.x)),
+        None => "Rob a glowing door (E), or take a car (E) to find one".to_owned(),
     }
 }
 
@@ -1586,7 +1773,7 @@ fn draw_hud(g: &Game) {
     }
 
     // Crosshair (hidden while driving: nothing to aim).
-    if g.drive.is_none() || g.flying {
+    if g.drive.is_none() || g.flying || g.drone.active {
         let cy = sz.y * 0.5;
         let col = WHITE;
         for (dx, dy, w, h) in [(-14.0, -1.5, 10.0, 3.0), (4.0, -1.5, 10.0, 3.0), (-1.5, -14.0, 3.0, 10.0), (-1.5, 4.0, 3.0, 10.0)] {
@@ -1597,7 +1784,7 @@ fn draw_hud(g: &Game) {
     }
 
     // Health: clown noses.
-    for i in 0..crate::player::MAX_HEALTH {
+    for i in 0..g.player.max_health {
         let x = (34.0 + i as f32 * 46.0) * s;
         let y = 40.0 * s;
         if i < g.player.health {
@@ -1624,6 +1811,15 @@ fn draw_hud(g: &Game) {
         // Time left to chain the next kill.
         p::draw_rect(12.0 * s, (row + 33.0) * s, 330.0 * s * (g.combo_timer / 3.0).clamp(0.0, 1.0), 4.0 * s, neon(0));
     }
+    row += 40.0;
+    p::draw_rect(12.0 * s, row * s, 330.0 * s, 32.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.7));
+    let full = (g.bag.kg / g.bag.cap).clamp(0.0, 1.0);
+    p::draw_rect(12.0 * s, (row + 29.0) * s, 330.0 * s * full, 3.0 * s, if full > 0.95 { RED } else { neon(4) });
+    shadow_text(&format!("BAG  ${}   {:.0}/{:.0} kg", g.bag.cash, g.bag.kg, g.bag.cap), 20.0 * s, (row + 23.0) * s, 26.0 * s, neon(4).lerp(WHITE, 0.3));
+    draw_wanted(g);
+    if g.drone.active {
+        draw_drone_hud(g);
+    }
     if g.flying {
         draw_flight_hud(g);
     }
@@ -1635,7 +1831,7 @@ fn draw_hud(g: &Game) {
     // Co-pilot AI status while the UFO is steering around a saucer.
     if g.flying && g.ufo.avoiding > 0.1 {
         let k = pulse(g.anim_time, 12.0, 0.0);
-        shadow_text_c("CO-PILOT AVOIDING COLLISION", cx, sz.y * 0.36, 30.0 * s, Color::rgb(1.0, 0.6, 0.15).lerp(YELLOW, k));
+        shadow_text_c("CO-PILOT AVOIDING COLLISION", cx, sz.y * 0.42, 30.0 * s, Color::rgb(1.0, 0.6, 0.15).lerp(YELLOW, k));
     }
 
     // Timer.
@@ -1667,15 +1863,20 @@ fn draw_hud(g: &Game) {
     let turbo_col = if turbo_on { Color::rgb(1.0, 0.85, 0.2) } else { Color::rgb(1.0, 0.45, 0.1) };
     gauge(bx, by, bw, bh, turbo, turbo_col, "TURBO  [Shift]", s);
     let laser_col = if ready { neon(0).lerp(neon(1), pulse(g.anim_time, 8.0, 0.0)) } else { Color::rgb(0.55, 0.3, 0.9) };
-    let laser_label = if ready { "CLOWN LASERS READY  [Right-click / G]" } else { "CLOWN POWER" };
+    let laser_label = if ready { "LASERS READY [R-click / G]" } else { "CLOWN POWER" };
     gauge(bx, by + 36.0 * s, bw, bh, g.laser_charge, laser_col, laser_label, s);
+    if g.drive.is_none() && !g.flying {
+        let d = &g.drone;
+        let (label, k) = if d.wrecked { ("DRONE WRECKED", 0.0) } else { ("DRONE  [Q]", d.battery / d.battery_max) };
+        gauge(bx, by - 36.0 * s, bw, bh, k, Color::rgb(0.2, 0.65, 0.5), label, s);
+    }
     shadow_text(&format!("CREW  {}/{}", g.crew_size(), crate::allies::MAX_CREW), bx, by + 86.0 * s, 26.0 * s, YELLOW);
 
     // SURROUNDED call-out.
     if g.surrounded && ready {
         let txt = "SURROUNDED!  RIGHT-CLICK / G = CLOWN LASERS";
         let k = pulse(g.anim_time, 10.0, 0.0);
-        shadow_text_c(txt, cx, sz.y * 0.3, 38.0 * s, neon(0).lerp(YELLOW, k));
+        shadow_text_c(txt, cx, sz.y * 0.42, 38.0 * s, neon(0).lerp(YELLOW, k));
     }
     // Air time while flying.
     if g.flying {
@@ -1706,7 +1907,13 @@ fn draw_hud(g: &Game) {
 
     // Toast message and interaction prompt.
     if let Some((msg, _)) = &g.toast {
-        shadow_text_c(msg, cx, sz.y * 0.27, 26.0 * s, YELLOW);
+        // On a dark strip: the neon behind it is as bright as the text. Long lines shrink to fit.
+        let size = (26.0 * s).min(26.0 * s * sz.x * 0.94 / p::text_width(msg, 26.0 * s).max(1.0));
+        let tw = p::text_width(msg, size);
+        if tw > 0.0 {
+            p::draw_rect(cx - tw * 0.5 - 14.0 * s, sz.y * 0.335 - 26.0 * s, tw + 28.0 * s, 38.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.8));
+            p::draw_text(msg, cx - tw * 0.5, sz.y * 0.335, size, YELLOW);
+        }
     }
     if g.drive.is_none() && !g.flying {
         if let Some(pr) = &g.prompt {
@@ -1730,6 +1937,55 @@ fn draw_hud(g: &Game) {
     if g.drive.is_some() {
         shadow_text("F: get out", sz.x - 170.0 * s, sz.y - 62.0 * s, 24.0 * s, WHITE);
     }
+}
+
+/// Wanted stars under the clock, with a bar that fills while you hide.
+fn draw_wanted(g: &Game) {
+    let s = ui_scale();
+    let sz = p::screen_size();
+    let w = &g.wanted;
+    if w.stars == 0 {
+        return;
+    }
+    let seen = g.cops.iter().any(|c| c.sees);
+    let (red, blue) = police_lights(g.anim_time);
+    let x0 = sz.x - 126.0 * s;
+    p::draw_rect(x0 - 12.0 * s, 60.0 * s, 126.0 * s, 62.0 * s, Color::rgba(0.04, 0.0, 0.1, 0.75));
+    for i in 0..config::MAX_STARS {
+        let x = x0 + (14.0 + i as f32 * 37.0) * s;
+        let col = if i >= w.stars { Color::rgba(0.5, 0.5, 0.6, 0.35) } else { YELLOW };
+        p::draw_star(x, 80.0 * s, 16.0 * s, col);
+    }
+    if seen {
+        p::draw_rect(x0 - 12.0 * s, 100.0 * s, 63.0 * s, 22.0 * s, red);
+        p::draw_rect(x0 + 51.0 * s, 100.0 * s, 63.0 * s, 22.0 * s, blue);
+        shadow_text_c("SEEN!", x0 + 51.0 * s, 117.0 * s, 22.0 * s, WHITE);
+    } else {
+        p::draw_rect(x0 - 12.0 * s, 100.0 * s, 126.0 * s * (w.unseen / config::COOL_SECS).clamp(0.0, 1.0), 22.0 * s, neon(4).scale(0.6));
+        shadow_text_c(if g.interior.is_some() { "WANTED" } else { "HIDING" }, x0 + 51.0 * s, 117.0 * s, 22.0 * s, WHITE);
+    }
+}
+
+/// Battery, signal, controls and radio static.
+fn draw_drone_hud(g: &Game) {
+    let s = ui_scale();
+    let sz = p::screen_size();
+    let d = &g.drone;
+    let signal = d.signal(g.player.pos);
+    let step = (g.anim_time * 20.0).floor();
+    if signal < 0.4 {
+        let n = ((0.4 - signal) * 110.0) as i32;
+        for i in 0..n {
+            let seed = i as f32 * 1.91 + step * 0.37;
+            p::draw_rect(0.0, hash01(seed) * sz.y, sz.x, 2.0 * s, Color::rgba(0.8, 0.9, 1.0, 0.22));
+        }
+    }
+    let (x, y) = (sz.x - 300.0 * s, sz.y - 190.0 * s);
+    gauge(x, y, 280.0 * s, 24.0 * s, d.battery / d.battery_max, if d.battery < 10.0 { RED } else { neon(4).scale(0.7) }, &format!("BATTERY  {:.0} s", d.battery), s);
+    gauge(x, y + 34.0 * s, 280.0 * s, 24.0 * s, signal, if signal < 0.3 { RED } else { neon(1).scale(0.7) }, "SIGNAL", s);
+    let honk = if d.honk_cd > 0.0 { "E honk (wait)" } else { "E honk" };
+    shadow_text(&format!("Click tag   {honk}   Q back"), x, y + 84.0 * s, 22.0 * s, WHITE);
+    shadow_text("Space / C  up / down", x, y + 108.0 * s, 22.0 * s, WHITE);
 }
 
 /// The activity's scoreboard under the objective, and the big GET READY / FAILED banners.
@@ -1902,7 +2158,7 @@ fn draw_hit_marker(g: &Game) {
 
 /// Floating text anchored in the world: trunk counters over cars, popups, finish sign.
 fn draw_labels(g: &Game) {
-    if g.mode == Mode::Title {
+    if matches!(g.mode, Mode::Title | Mode::Shop) {
         return;
     }
     let s = ui_scale();
@@ -1943,6 +2199,22 @@ fn draw_labels(g: &Game) {
         let w = p::text_width(txt, size);
         p::draw_rect(sp.x - w * 0.5 - 8.0, sp.y - size * 0.85, w + 16.0, size * 1.1, Color::rgba(0.0, 0.0, 0.0, 0.55));
         p::draw_text(txt, sp.x - w * 0.5, sp.y, size, YELLOW);
+    }
+    let cam_at = g.camera().pos;
+    for c in &g.cops {
+        // Tagged cops show through walls; the others just show what they're thinking.
+        let (txt, col) = match c.state {
+            _ if c.tagged > 0.0 => (format!("COP {:.0} m", c.pos.dist(cam_at.xz())), Color::rgb(0.45, 0.75, 1.0)),
+            CopState::Chase if g.wanted.stars > 0 => ("!".to_owned(), RED),
+            CopState::Investigate | CopState::Search(_) => ("?".to_owned(), YELLOW),
+            _ => continue,
+        };
+        if c.pos.dist(cam_at.xz()) > if c.tagged > 0.0 { 200.0 } else { 60.0 } {
+            continue;
+        }
+        if let Some(sp) = p::world_to_screen(Vec3::from_xz(c.pos, 2.7)) {
+            shadow_text_c(&txt, sp.x, sp.y, if txt.len() == 1 { 48.0 } else { 26.0 } * s, col);
+        }
     }
     for pu in &g.popups {
         let k = 1.0 - pu.ttl / 0.9;
@@ -2025,13 +2297,13 @@ fn draw_title(g: &Game) {
     let cx = sz.x * 0.5;
     dim_screen();
     clown_title("CLOWNPUNK", cx, sz.y * 0.28, 120.0 * s, g.anim_time);
-    shadow_text_c("skate. shoot. squash.", cx, sz.y * 0.28 + 52.0 * s, 32.0 * s, Color::rgb(1.0, 0.15, 0.7));
+    shadow_text_c("skate. rob. run.", cx, sz.y * 0.28 + 52.0 * s, 32.0 * s, Color::rgb(1.0, 0.15, 0.7));
     let lines = [
-        "Shoot the zombies, jump in any car, run them over and drive the Strip to the finish!",
-        "",
+        "Rob the glowing buildings, dodge the cops and drive the loot to the finish arch.",
+        "Get caught or eaten and you drop the whole bag!",
         "W / S  push / brake      A / D or mouse  turn      SPACE  ollie",
         "LEFT CLICK  shoot      E  get in a car or go through a door (stand next to it)",
-        "F  get out of car      M  sound on/off      ESC  pause      R  restart",
+        "Q  honking drone      F  get out of car      M  sound on/off      ESC  pause      R  restart",
         "UFO: 1/2/3 or wheel switch weapon      hold click to fire      fly off the map for endless saucers",
     ];
     let mut y = sz.y * 0.56;
@@ -2042,7 +2314,7 @@ fn draw_title(g: &Game) {
     if (g.anim_time * 2.0).sin() > -0.3 {
         shadow_text_c("Click or press ENTER to start", cx, sz.y * 0.88, 38.0 * s, YELLOW);
     }
-    shadow_text_c("(Q quits)", cx, sz.y * 0.93, 20.0 * s, Color::rgb(0.7, 0.7, 0.8));
+    shadow_text_c(&format!("B: upgrade shop (${})      Q: quit", g.save.money), cx, sz.y * 0.94, 26.0 * s, Color::rgb(0.8, 0.8, 0.9));
     if g.save.high_score > 0 {
         shadow_text_c(&format!("BEST SCORE  {}", g.save.high_score), cx, sz.y * 0.5, 30.0 * s, YELLOW);
     }
@@ -2053,17 +2325,20 @@ fn draw_pause() {
     let sz = p::screen_size();
     dim_screen();
     shadow_text_c("PAUSED", sz.x * 0.5, sz.y * 0.4, 96.0 * s, YELLOW);
-    shadow_text_c("ESC / click: resume     R: restart run     Q: quit", sz.x * 0.5, sz.y * 0.54, 30.0 * s, WHITE);
+    shadow_text_c("ESC / click: resume     R: restart     Q: quit  (drops your loot)", sz.x * 0.5, sz.y * 0.54, 30.0 * s, WHITE);
 }
 
 fn draw_game_over(g: &Game) {
     let s = ui_scale();
     let sz = p::screen_size();
     dim_screen();
-    shadow_text_c("GAME OVER", sz.x * 0.5, sz.y * 0.4, 100.0 * s, RED);
-    shadow_text_c("The zombies got the clown.", sz.x * 0.5, sz.y * 0.5, 34.0 * s, WHITE);
-    draw_summary(g, sz.y * 0.57);
-    shadow_text_c("Press R to restart", sz.x * 0.5, sz.y * 0.9, 40.0 * s, YELLOW);
+    shadow_text_c(if g.busted { "BUSTED!" } else { "GAME OVER" }, sz.x * 0.5, sz.y * 0.4, 100.0 * s, RED);
+    shadow_text_c(if g.busted { "The cops got the clown." } else { "The zombies got the clown." }, sz.x * 0.5, sz.y * 0.5, 34.0 * s, WHITE);
+    if g.lost > 0 {
+        shadow_text_c(&format!("You dropped ${} of loot.", g.lost), sz.x * 0.5, sz.y * 0.555, 34.0 * s, Color::rgb(1.0, 0.6, 0.3));
+    }
+    draw_summary(g, sz.y * 0.63);
+    draw_end_keys(g);
 }
 
 fn draw_win(g: &Game) {
@@ -2073,9 +2348,46 @@ fn draw_win(g: &Game) {
     let secs = g.final_time;
     clown_title("YOU WIN!", sz.x * 0.5, sz.y * 0.36, 110.0 * s, g.anim_time);
     shadow_text_c(&format!("Run time  {:02}:{:05.2}", (secs / 60.0) as u32, secs % 60.0), sz.x * 0.5, sz.y * 0.5, 50.0 * s, neon(1));
-    shadow_text_c("The zombies are hauled. The clown rules the Strip.", sz.x * 0.5, sz.y * 0.58, 28.0 * s, WHITE);
+    let haul = if g.banked > 0 { format!("${} BANKED!", g.banked) } else { "You got away... with nothing. Rob something next time!".to_owned() };
+    shadow_text_c(&haul, sz.x * 0.5, sz.y * 0.58, if g.banked > 0 { 50.0 } else { 28.0 } * s, neon(4));
     draw_summary(g, sz.y * 0.65);
-    shadow_text_c("Press R to restart", sz.x * 0.5, sz.y * 0.92, 40.0 * s, YELLOW);
+    draw_end_keys(g);
+}
+
+fn draw_end_keys(g: &Game) {
+    let s = ui_scale();
+    let sz = p::screen_size();
+    shadow_text_c(&format!("R: new run      B: upgrade shop (${})      Q: quit", g.save.money), sz.x * 0.5, sz.y * 0.93, 36.0 * s, YELLOW);
+}
+
+fn draw_shop(g: &Game) {
+    let s = ui_scale();
+    let sz = p::screen_size();
+    let cx = sz.x * 0.5;
+    dim_screen();
+    clown_title("UPGRADES", cx, sz.y * 0.16, 90.0 * s, g.anim_time);
+    shadow_text_c(&format!("YOU HAVE ${}", g.save.money), cx, sz.y * 0.25, 40.0 * s, neon(4));
+    let (w, h) = (860.0 * s, 62.0 * s);
+    for (i, u) in Upgrade::ALL.iter().enumerate() {
+        let level = g.level(*u);
+        let price = u.price(level);
+        let can = price.is_some_and(|p| p <= g.save.money);
+        let y = sz.y * 0.3 + i as f32 * 76.0 * s;
+        let x = cx - w * 0.5;
+        panel(x, y, w, h, if can { YELLOW } else { Color::rgb(0.3, 0.25, 0.4) });
+        let (name, what) = u.label();
+        let base = y + 40.0 * s;
+        p::draw_text(&format!("{}  {name}", i + 1), x + 18.0 * s, base, 32.0 * s, if can { YELLOW } else { WHITE });
+        p::draw_text(what, x + 310.0 * s, base, 24.0 * s, Color::rgb(0.8, 0.8, 0.9));
+        for k in 0..u.max_level() {
+            let col = if k < level { neon(4) } else { Color::rgb(0.25, 0.2, 0.35) };
+            p::draw_rect(x + (610.0 + k as f32 * 30.0) * s, y + 20.0 * s, 22.0 * s, 22.0 * s, col);
+        }
+        let tag = price.map_or("MAX".to_owned(), |p| format!("${p}"));
+        p::draw_text(&tag, x + w - p::text_width(&tag, 32.0 * s) - 18.0 * s, base, 32.0 * s, if can { neon(4) } else { Color::rgb(0.6, 0.55, 0.7) });
+    }
+    shadow_text_c(&g.shop_note, cx, sz.y * 0.87, 28.0 * s, WHITE);
+    shadow_text_c("1-5: buy      ENTER: start a run      ESC: title      Q: quit", cx, sz.y * 0.94, 30.0 * s, YELLOW);
 }
 
 /// Score, best score and the run's stats, centred, starting at `y`.

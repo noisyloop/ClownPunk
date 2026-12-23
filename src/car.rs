@@ -50,6 +50,8 @@ pub struct Car {
     pub turbo: f32,
     pub turbo_on: bool,
     turbo_locked: bool,
+    /// Turbo tank size (1 = standard; the turbo upgrade makes it bigger).
+    pub tank: f32,
     /// Vertical speed of the ground we're driving over (what a launch inherits).
     ground_vy: f32,
 }
@@ -81,6 +83,7 @@ impl Car {
             turbo: 1.0,
             turbo_on: false,
             turbo_locked: false,
+            tank: 1.0,
             ground_vy: 0.0,
         }
     }
@@ -110,7 +113,7 @@ impl Car {
         }
         self.turbo_on = input.turbo && !self.turbo_locked && self.turbo > 0.0;
         if self.turbo_on {
-            self.turbo = (self.turbo - TURBO_DRAIN * dt).max(0.0);
+            self.turbo = (self.turbo - TURBO_DRAIN / self.tank * dt).max(0.0);
         } else {
             self.turbo = (self.turbo + TURBO_REGEN * dt).min(1.0);
         }

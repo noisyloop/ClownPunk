@@ -342,6 +342,9 @@ impl World {
             }
             x += 26.0;
         }
+        // Keep the way into every building open.
+        let doors: Vec<Vec2> = self.doors.iter().map(|d| d.pos + d.front * 2.0).collect();
+        self.props.retain(|p| doors.iter().all(|d| d.dist(p.pos) > 5.0));
     }
 
     /// Barriers, parked boxy vans and traffic cabinets to swerve around.
