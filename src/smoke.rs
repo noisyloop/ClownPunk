@@ -11,6 +11,8 @@ use crate::state::{Game, Mode};
 use crate::world;
 use crate::zombies::Zombie;
 
+const ROOMS: u32 = crate::interior::Theme::ALL.len() as u32;
+
 pub struct Smoke {
     prefix: String,
     frame: u32,
@@ -184,7 +186,21 @@ impl Smoke {
         }
         // Scenes: the parked UFO in the lot, then flying it and shooting a saucer.
         if self.laser_at > 0 {
-            let f = self.frame.saturating_sub(self.laser_at);
+            // 14 rooms, six frames each, sit in the middle of the numbering.
+            let raw = self.frame.saturating_sub(self.laser_at);
+            if let Some(k) = raw.checked_sub(46).filter(|k| *k < 6 * ROOMS) {
+                let theme = crate::interior::Theme::ALL[(k / 6) as usize];
+                if k % 6 == 0 {
+                    let Some(di) = game.world.doors.iter().position(|d| d.theme == theme) else { return false };
+                    game.leave_building();
+                    game.enter_building(di);
+                    stage_room(game, theme);
+                } else if k % 6 == 1 {
+                    self.shot(&format!("in_{theme:?}").to_lowercase());
+                }
+                return false;
+            }
+            let f = if raw < 46 { raw } else { raw - 6 * ROOMS + 72 };
             match f {
                 16 => {
                     game.zombies.clear();
@@ -275,18 +291,6 @@ impl Smoke {
                     game.say("", 0.1);
                 }
                 44 => self.shot("door"),
-                // Inside every kind of building, a few seconds into its activity.
-                f @ 46..=117 if (f - 46) % 6 == 0 => {
-                    let theme = crate::interior::Theme::ALL[((f - 46) / 6) as usize];
-                    let Some(di) = game.world.doors.iter().position(|d| d.theme == theme) else { return false };
-                    game.leave_building();
-                    game.enter_building(di);
-                    stage_room(game, theme);
-                }
-                f @ 46..=117 if (f - 46) % 6 == 1 => {
-                    let theme = crate::interior::Theme::ALL[((f - 46) / 6) as usize];
-                    self.shot(&format!("in_{theme:?}").to_lowercase());
-                }
                 // The heist: cops, a roadblock, the drone, then every menu.
                 120 => {
                     game.leave_building();
@@ -365,21 +369,153 @@ impl Smoke {
                     game.player.yaw = std::f32::consts::PI;
                 }
                 143 => self.shot("alarm"),
-                145 => {
+                // Street life: an ATM bursting, the truck, pies, a ring, a race, gadgets.
+                150 => {
+                    game.leave_building();
+                    game.cops.clear();
+                    game.zombies.clear();
+                    game.wanted.stars = 0;
+                    game.save.gadgets = [3, 1, 1, 3];
+                    let a = &game.street.atms[1];
+                    let front = Vec2::from_yaw(a.yaw);
+                    game.player.pos = a.pos + front * 6.0 + front.right_of() * 1.5;
+                    let d = a.pos - game.player.pos;
+                    game.player.yaw = d.y.atan2(d.x);
+                    game.player.pitch = 0.0;
+                    game.zone_fade = 0.0;
+                    game.hit_atm(1, 99.0);
+                }
+                f @ 151..=156 if f < 156 => (0..3).for_each(|_| game.update(&Input::default(), 1.0 / 60.0)),
+                156 => self.shot("atm"),
+                158 => {
+                    game.cops.clear();
+                    game.wanted.stars = 0;
+                    let s = &game.street.stands[0];
+                    game.player.pos = s.pos + s.front * 4.0;
+                    game.toast = None;
+                    input.interact = true;
+                }
+                160 => {
+                    (0..200).for_each(|_| game.update(&Input::default(), 1.0 / 60.0));
+                    input.shoot = true;
+                }
+                162 => self.shot("pies"),
+                164 => {
+                    game.street.game = None;
+                    let x = 440.0;
+                    clear_road(game, x);
+                    let mut t = crate::street::Truck::new(x + 13.0);
+                    t.hp = 3;
+                    game.street.truck = Some(t);
+                    game.cars[0].pos = world::road_point(x, 2.0);
+                    game.cars[0].yaw = world::road_yaw(x);
+                    game.cars[0].speed = 12.0;
+                    game.drive = Some(0);
+                    game.spill_for_show();
+                }
+                167 => self.shot("truck"),
+                169 => {
+                    game.street.truck = None;
+                    game.drive = None;
+                    game.wanted.stars = 3;
+                    let x = 440.0;
+                    game.player.pos = world::road_point(x, 0.0);
+                    game.player.yaw = world::road_yaw(x);
+                    game.player.pitch = 0.32;
+                    let mut c = crate::pursuit::Chief::new(game.player.pos, 12.0);
+                    c.pos = crate::math::Vec3::from_xz(world::road_point(x + 17.0, 1.0), 13.0);
+                    c.yaw = 3.0;
+                    c.hp = 8.0;
+                    c.light = world::road_point(x + 6.0, 1.0);
+                    c.bomb = Some((world::road_point(x + 8.0, -2.0), 1.0));
+                    game.pursuit.chief = Some(c);
+                }
+                170 => self.shot("chief"),
+                172 => {
+                    game.pursuit.chief = None;
+                    game.pursuit.chief_down = true;
+                    game.pursuit.cruisers.clear();
+                    game.cops.clear();
+                    let x = 440.0;
+                    for (dx, dz, yaw) in [(9.0, -3.0, 3.1), (16.0, 4.0, 3.3)] {
+                        let mut c = crate::pursuit::Cruiser::new(world::road_point(x + dx, dz), yaw, 0.0);
+                        c.crew = 0;
+                        game.pursuit.cruisers.push(c);
+                    }
+                    game.street.smoke.push(crate::street::Lasting { pos: world::road_point(x + 24.0, 0.0), ttl: 8.0 });
+                    game.street.decoys.push(crate::street::Lasting { pos: world::road_point(x + 7.0, 2.0), ttl: 8.0 });
+                    game.street.bananas.push(world::road_point(x + 5.0, 0.0));
+                    let mut c = crate::cops::Cop::new(world::road_point(x + 6.0, -3.0), world::road_point(x + 6.0, -3.0));
+                    c.splat();
+                    c.yaw = 3.1;
+                    game.cops.push(c);
+                    game.player.pitch = -0.05;
+                    game.toast = None;
+                }
+                174 => self.shot("gadgets_used"),
+                176 => {
+                    game.pursuit.cruisers.clear();
+                    game.cops.clear();
+                    game.street.smoke.clear();
+                    game.street.decoys.clear();
+                    game.wanted.stars = 0;
+                    game.player.pos = world::road_point(432.0, 0.0);
+                    input.drone = true;
+                }
+                178 => {
+                    let gate = game.street.races[1].gates[0];
+                    game.drone.pos = gate;
+                    game.drone.vel = crate::math::Vec3::ZERO;
+                    let to = game.street.races[1].gates[1] - gate;
+                    game.drone.yaw = to.z.atan2(to.x);
+                    game.drone.pitch = 0.0;
+                }
+                180 => self.shot("race"),
+                182 => {
+                    input.drone = true;
+                    if let Some(di) = game.world.doors.iter().position(|d| d.theme == crate::interior::Theme::Casino) {
+                        game.enter_building(di);
+                    }
+                    game.zombies.clear();
+                    game.player.pos = crate::interior::CENTRE + Vec2::new(-22.0 + 3.2, 21.5 - 1.6);
+                    game.player.yaw = 1.57;
+                    game.street.spin = Some(crate::street::Spin { t: 1.45, reels: [3, 3, 3], win: 40, paid: false });
+                }
+                186 => {
+                    game.zone_fade = 0.0;
+                    game.toast = None;
+                    self.shot("slots");
+                }
+                188 => {
+                    game.leave_building();
+                    game.street.rings[1].taken = false;
+                    let r = game.world.ramps[1];
+                    clear_road(game, r.x0);
+                    game.cars[0].pos = Vec2::new(r.x0 - 14.0, 0.0);
+                    game.cars[0].yaw = 0.0;
+                    game.cars[0].speed = 25.0;
+                    game.drive = Some(0);
+                    game.zone_fade = 0.0;
+                }
+                190 => self.shot("ring"),
+                205 => {
                     game.busted = true;
                     game.player.health = 0;
                 }
-                147 => self.shot("busted"),
-                149 => {
+                207 => self.shot("busted"),
+                209 => {
                     game.save.money = 1900;
-                    game.save.upgrades = [2, 1, 0, 3, 0];
+                    game.save.upgrades = [2, 1, 0, 3, 0, 1, 0];
                     input.shop = true;
                 }
-                151 => self.shot("shop"),
+                211 => self.shot("shop"),
+                213 | 217 => input.page = 1,
+                215 => self.shot("gadgets"),
+                219 => self.shot("style"),
                 _ => {}
             }
         }
-        self.frame > 1200 || (self.laser_at > 0 && self.frame > self.laser_at + 158 && self.pending.is_none())
+        self.frame > 1200 || (self.laser_at > 0 && self.frame > self.laser_at + 240 && self.pending.is_none())
     }
 
     /// Called after drawing, before the buffer swap.
@@ -388,6 +524,13 @@ impl Smoke {
             platform::save_screenshot(&path);
         }
     }
+}
+
+/// Take away what would block a staged scene on the road at `x`.
+fn clear_road(game: &mut Game, x: f32) {
+    let near = |p: Vec2| p.x > x - 25.0 && p.x < x + 60.0;
+    game.world.statics.retain(|o| o.height > 10.0 || !near(o.center));
+    game.world.props.retain(|p| !near(p.pos) || matches!(p.kind, world::PropKind::Streetlight | world::PropKind::Palm));
 }
 
 /// Fast-forward a building's activity a few seconds and put the camera somewhere telling.

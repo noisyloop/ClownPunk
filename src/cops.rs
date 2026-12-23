@@ -39,6 +39,9 @@ pub struct Cop {
     pub tagged: f32,
     /// Short pause after grabbing you.
     pub recoil: f32,
+    /// How far they see (set by the difficulty), and seconds of pie left in their eyes.
+    pub view: f32,
+    pub blind: f32,
     /// Seconds spent walking to the current goal (gives up on unreachable ones).
     travel: f32,
     /// Which way round obstacles they are currently going.
@@ -60,6 +63,8 @@ impl Cop {
             sees: false,
             tagged: 0.0,
             recoil: 0.0,
+            view: VIEW_RANGE,
+            blind: 0.0,
             travel: 0.0,
             side: 1.0,
             phase: rand_range(0.0, 6.0),
@@ -84,13 +89,13 @@ impl Cop {
 
     /// Can this cop see a point `y` metres up at `target`? Range, cone, then walls.
     pub fn can_see(&self, target: Vec2, y: f32, obstacles: &[Obb]) -> bool {
-        if !self.up() {
+        if !self.up() || self.blind > 0.0 {
             return false;
         }
         let from = Vec3::from_xz(self.pos, 1.7);
         let d = Vec3::from_xz(target, y) - from;
         let dist = d.len();
-        if dist > VIEW_RANGE {
+        if dist > self.view {
             return false;
         }
         let flat = target - self.pos;
@@ -99,6 +104,14 @@ impl Cop {
         }
         let dir = d.norm();
         !obstacles.iter().any(|o| o.ray(from, dir, dist).is_some())
+    }
+
+    /// Pie in the face: stagger about until it's wiped off.
+    pub fn splat(&mut self) {
+        self.blind = PIE_SECS;
+        self.sees = false;
+        self.state = CopState::Search(PIE_SECS);
+        self.goal = self.pos;
     }
 
     /// Saw you: run at that spot.
@@ -111,7 +124,7 @@ impl Cop {
     }
     /// Heard or was told about something. Never distracts a cop who can see you.
     pub fn investigate(&mut self, at: Vec2) {
-        if self.up() && !self.sees {
+        if self.up() && !self.sees && self.blind <= 0.0 {
             self.state = CopState::Investigate;
             self.goal = at;
             self.travel = 0.0;
@@ -127,6 +140,7 @@ impl Cop {
     pub fn update(&mut self, dt: f32, run: f32, obstacles: &[Obb]) {
         self.tagged = (self.tagged - dt).max(0.0);
         self.recoil = (self.recoil - dt).max(0.0);
+        self.blind = (self.blind - dt).max(0.0);
         self.travel += dt;
         let arrived = |a: Vec2, b: Vec2| a.dist(b) < 1.5;
         let (goal, speed) = match self.state {

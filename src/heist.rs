@@ -21,6 +21,8 @@ pub fn loot(theme: Theme) -> (u32, f32) {
         Theme::Donut => (300, 4.0),
         Theme::Balloon => (300, 2.0),
         Theme::PetShop => (400, 5.0),
+        Theme::Museum => (2500, 24.0),
+        Theme::Jewelry => (1400, 3.0),
     }
 }
 
@@ -90,10 +92,12 @@ pub enum Upgrade {
     Heart,
     Turbo,
     Battery,
+    Gun,
+    Magnet,
 }
 
 impl Upgrade {
-    pub const ALL: [Upgrade; 5] = [Upgrade::Bag, Upgrade::Board, Upgrade::Heart, Upgrade::Turbo, Upgrade::Battery];
+    pub const ALL: [Upgrade; 7] = [Upgrade::Bag, Upgrade::Board, Upgrade::Heart, Upgrade::Turbo, Upgrade::Battery, Upgrade::Gun, Upgrade::Magnet];
 
     pub fn label(self) -> (&'static str, &'static str) {
         match self {
@@ -102,6 +106,8 @@ impl Upgrade {
             Upgrade::Heart => ("EXTRA HEART", "+1 heart"),
             Upgrade::Turbo => ("LONGER TURBO", "turbo lasts 30% longer"),
             Upgrade::Battery => ("DRONE BATTERY", "+15 s of drone flight"),
+            Upgrade::Gun => ("DRONE GUN", "shoots 30% faster"),
+            Upgrade::Magnet => ("DRONE MAGNET", "pulls in money sacks"),
         }
     }
     pub fn max_level(self) -> u32 {
@@ -123,6 +129,230 @@ pub fn buy(save: &mut Save, u: Upgrade) -> bool {
             true
         }
         _ => false,
+    }
+}
+
+// ---------------------------------------------------------- difficulty ---
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Difficulty {
+    #[default]
+    Normal,
+    Easy,
+    Hard,
+}
+
+impl Difficulty {
+    /// In menu order (keys 1, 2, 3).
+    pub const ALL: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard];
+
+    pub fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Difficulty::Easy => ("EASY", "slower cops, 80% pay"),
+            Difficulty::Normal => ("NORMAL", "full pay"),
+            Difficulty::Hard => ("HARD", "fast, sharp-eyed cops, 150% pay"),
+        }
+    }
+    fn pick(self, easy: f32, hard: f32) -> f32 {
+        match self {
+            Difficulty::Easy => easy,
+            Difficulty::Normal => 1.0,
+            Difficulty::Hard => hard,
+        }
+    }
+    /// Multipliers on the numbers in `config.rs`.
+    pub fn cop_speed(self) -> f32 {
+        self.pick(0.9, 1.1)
+    }
+    pub fn view(self) -> f32 {
+        self.pick(0.8, 1.2)
+    }
+    pub fn cool(self) -> f32 {
+        self.pick(0.75, 1.3)
+    }
+    pub fn chief_hp(self) -> f32 {
+        self.pick(0.7, 1.5)
+    }
+    pub fn pay(self) -> f32 {
+        self.pick(0.8, 1.5)
+    }
+    /// Added to the number of cops and police cars hunting you.
+    pub fn extra(self) -> usize {
+        (self == Difficulty::Hard) as usize
+    }
+}
+
+// ------------------------------------------------------------ gadgets ---
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gadget {
+    Banana,
+    Smoke,
+    Decoy,
+    Pie,
+}
+
+impl Gadget {
+    pub const ALL: [Gadget; 4] = [Gadget::Banana, Gadget::Smoke, Gadget::Decoy, Gadget::Pie];
+
+    pub fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Gadget::Banana => ("BANANA PEEL", "trips cops, spins police cars"),
+            Gadget::Smoke => ("SMOKE BOMB", "nobody sees through it"),
+            Gadget::Decoy => ("DECOY CLOWN", "cops chase it, not you"),
+            Gadget::Pie => ("CREAM PIE", "blinds a cop"),
+        }
+    }
+}
+
+pub fn buy_gadget(save: &mut Save, g: Gadget) -> bool {
+    let i = g as usize;
+    if save.gadgets[i] >= GADGET_MAX || save.money < GADGET_PRICE[i] {
+        return false;
+    }
+    save.money -= GADGET_PRICE[i];
+    save.gadgets[i] += 1;
+    true
+}
+
+// -------------------------------------------------------------- style ---
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wear {
+    Outfit,
+    Horn,
+    Paint,
+}
+
+/// Just for looks (and honks): (name, price, where it goes, two colours).
+type Style = (&'static str, u32, Wear, [(f32, f32, f32); 2]);
+pub const STYLES: [Style; 9] = [
+    ("MIDNIGHT SUIT", 150, Wear::Outfit, [(0.12, 0.1, 0.22), (0.7, 0.3, 1.0)]),
+    ("CIRCUS STRIPES", 250, Wear::Outfit, [(0.95, 0.95, 0.95), (0.95, 0.12, 0.15)]),
+    ("SOLID GOLD SUIT", 900, Wear::Outfit, [(1.0, 0.78, 0.15), (1.0, 0.95, 0.6)]),
+    ("TRUCK HORN", 200, Wear::Horn, [(0.6, 0.6, 0.7), (0.3, 0.3, 0.4)]),
+    ("CIRCUS HORN", 350, Wear::Horn, [(1.0, 0.85, 0.1), (0.95, 0.12, 0.15)]),
+    ("HOT PINK PAINT", 200, Wear::Paint, [(1.0, 0.15, 0.7), (1.0, 0.15, 0.7)]),
+    ("SLIME GREEN PAINT", 200, Wear::Paint, [(0.45, 1.0, 0.2), (0.45, 1.0, 0.2)]),
+    ("BLACKOUT PAINT", 300, Wear::Paint, [(0.06, 0.06, 0.08), (0.06, 0.06, 0.08)]),
+    ("GOLD PAINT", 900, Wear::Paint, [(1.0, 0.78, 0.15), (1.0, 0.78, 0.15)]),
+];
+
+/// Buy style `i`, or put on / take off one you own. False if you can't afford it.
+pub fn use_style(save: &mut Save, i: usize) -> bool {
+    let (_, price, wear, _) = STYLES[i];
+    let slot = wear as usize;
+    let mine = i as u32 + 1;
+    if save.owns(i) {
+        save.worn[slot] = if save.worn[slot] == mine { 0 } else { mine };
+        return true;
+    }
+    if save.money < price {
+        return false;
+    }
+    save.money -= price;
+    save.styles |= 1 << i;
+    save.worn[slot] = mine;
+    true
+}
+
+// ----------------------------------------------------------- presents ---
+
+/// Hand out the starter pack (once ever) or the daily gift (once a day).
+/// `day` counts days since 1970. Returns the cash given.
+pub fn presents(save: &mut Save, day: u32) -> u32 {
+    let cash = if save.starter == 0 {
+        save.starter = 1;
+        for (have, more) in save.gadgets.iter_mut().zip(STARTER_GADGETS) {
+            *have = (*have + more).min(GADGET_MAX);
+        }
+        STARTER_CASH
+    } else if day > save.gift_day {
+        DAILY_CASH
+    } else {
+        return 0;
+    };
+    save.gift_day = save.gift_day.max(day);
+    save.money = save.money.saturating_add(cash);
+    cash
+}
+
+// --------------------------------------------------------------- jobs ---
+
+/// One random job a run. Do it and reach the arch for the bonus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    QuietBank,
+    BigHaul,
+    Atms,
+    Truck,
+    Race,
+    Rings,
+    GoldenClown,
+    Untouched,
+}
+
+/// What the jobs count during a run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tally {
+    pub quiet_bank: bool,
+    pub golden_clown: bool,
+    pub atms: u32,
+    pub trucks: u32,
+    pub races: u32,
+    pub rings: u32,
+    pub hits: u32,
+}
+
+impl Job {
+    pub const ALL: [Job; 8] = [Job::QuietBank, Job::BigHaul, Job::Atms, Job::Truck, Job::Race, Job::Rings, Job::GoldenClown, Job::Untouched];
+
+    /// What to do, and the bonus.
+    pub fn label(self) -> (&'static str, u32) {
+        match self {
+            Job::QuietBank => ("Rob the bank with no stars", 800),
+            Job::BigHaul => ("Bank $2000 in one run", 600),
+            Job::Atms => ("Smash 3 ATMs", 400),
+            Job::Truck => ("Wreck the armored truck", 500),
+            Job::Race => ("Win a drone race", 400),
+            Job::Rings => ("Fly a car through 3 rings", 400),
+            Job::GoldenClown => ("Steal the golden clown", 1000),
+            Job::Untouched => ("Escape without losing a heart", 500),
+        }
+    }
+    /// (done, needed) with `cash` in the bag.
+    pub fn progress(self, t: &Tally, cash: u32) -> (u32, u32) {
+        match self {
+            Job::QuietBank => (t.quiet_bank as u32, 1),
+            Job::BigHaul => (cash, 2000),
+            Job::Atms => (t.atms, 3),
+            Job::Truck => (t.trucks, 1),
+            Job::Race => (t.races, 1),
+            Job::Rings => (t.rings, 3),
+            Job::GoldenClown => (t.golden_clown as u32, 1),
+            Job::Untouched => ((t.hits == 0) as u32, 1),
+        }
+    }
+    pub fn done(self, t: &Tally, cash: u32) -> bool {
+        let (have, need) = self.progress(t, cash);
+        have >= need
+    }
+}
+
+// -------------------------------------------------------------- slots ---
+
+pub const REEL: [&str; 5] = ["CLOWN", "7", "BELL", "CHERRY", "PIE"];
+
+/// One pull of a slot machine for `r` in 0..1: the reels and the payout multiple.
+/// Pays back 92% on average, so the house wins in the end.
+pub fn slot_pull(r: f32, blank: usize) -> ([usize; 3], u32) {
+    match r {
+        r if r < 0.01 => ([0; 3], 20),
+        r if r < 0.04 => ([1; 3], 8),
+        r if r < 0.10 => ([2; 3], 4),
+        r if r < 0.22 => ([3; 3], 2),
+        // Never three alike.
+        _ => ([blank % 5, (blank / 5) % 5, (blank % 5 + 1 + blank / 25 % 4) % 5], 0),
     }
 }
 
@@ -175,5 +405,49 @@ mod tests {
         s.money = 1_000_000;
         while buy(&mut s, Upgrade::Bag) {}
         assert_eq!(s.upgrades[0], Upgrade::Bag.max_level());
+    }
+
+    #[test]
+    fn presents_come_once_and_then_daily() {
+        let mut s = Save { money: 40, ..Default::default() };
+        assert_eq!(presents(&mut s, 100), STARTER_CASH);
+        assert_eq!((s.money, s.gadgets), (40 + STARTER_CASH, STARTER_GADGETS));
+        assert_eq!(presents(&mut s, 100), 0);
+        assert_eq!(presents(&mut s, 101), DAILY_CASH);
+        assert_eq!((presents(&mut s, 101), presents(&mut s, 90)), (0, 0), "turning the clock back pays nothing");
+    }
+
+    #[test]
+    fn gadgets_and_styles_are_bought_once_paid_for() {
+        let mut s = Save { money: 400, ..Default::default() };
+        assert!(buy_gadget(&mut s, Gadget::Smoke));
+        assert_eq!((s.money, s.gadgets), (340, [0, 1, 0, 0]));
+        s.gadgets[0] = GADGET_MAX;
+        assert!(!buy_gadget(&mut s, Gadget::Banana), "pockets full");
+        assert!(use_style(&mut s, 0));
+        assert_eq!((s.money, s.worn), (190, [1, 0, 0]));
+        assert!(!use_style(&mut s, 1), "too dear");
+        assert!(use_style(&mut s, 0) && s.worn[0] == 0 && s.money == 190, "taking it off is free");
+    }
+
+    #[test]
+    fn slots_favour_the_house_slightly() {
+        let n = 100_000;
+        let back: u32 = (0..n).map(|i| slot_pull(i as f32 / n as f32, 0).1).sum();
+        let rate = back as f32 / n as f32;
+        assert!((0.88..0.96).contains(&rate), "pays back {rate}");
+        for blank in 0..100 {
+            let (r, win) = slot_pull(0.9, blank);
+            assert!(win == 0 && !(r[0] == r[1] && r[1] == r[2]), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn every_job_starts_undone_except_staying_untouched() {
+        for j in Job::ALL {
+            assert_eq!(j.done(&Tally::default(), 0), j == Job::Untouched, "{j:?}");
+        }
+        assert!(!Job::Untouched.done(&Tally { hits: 1, ..Default::default() }, 0));
+        assert!(Job::BigHaul.done(&Tally::default(), 2000) && !Job::BigHaul.done(&Tally::default(), 1999));
     }
 }

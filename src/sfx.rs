@@ -43,10 +43,17 @@ pub enum Sfx {
     Honk,
     /// Loot in the bag.
     Cash,
+    /// The two horns from the shop.
+    HornTruck,
+    HornCircus,
+    /// A pie or a banana landing.
+    Splat,
+    /// The chief's helicopter.
+    Chopper,
 }
 
 impl Sfx {
-    pub const ALL: [Sfx; 28] = [
+    pub const ALL: [Sfx; 32] = [
         Sfx::Pistol,
         Sfx::Cannon,
         Sfx::Spread,
@@ -75,6 +82,10 @@ impl Sfx {
         Sfx::Siren,
         Sfx::Honk,
         Sfx::Cash,
+        Sfx::HornTruck,
+        Sfx::HornCircus,
+        Sfx::Splat,
+        Sfx::Chopper,
     ];
 }
 
@@ -267,6 +278,22 @@ pub fn render(s: Sfx) -> Vec<f32> {
             let click = nz.next() * 0.4 * exp(t, 0.01);
             let ring = if t > 0.08 { ((t * 2093.0 * TAU).sin() + (t * 2637.0 * TAU).sin()) * 0.25 * exp(t - 0.08, 0.12) } else { 0.0 };
             click + ring
+        }),
+        Sfx::HornTruck => gen(0.8, move |t| {
+            let reed = |f: f32| ((t * f * TAU).sin() * 3.0).clamp(-1.0, 1.0);
+            (reed(155.0) + reed(196.0) + reed(233.0)) * 0.16 * (t / 0.04).min(1.0) * ((0.8 - t) / 0.1).min(1.0)
+        }),
+        Sfx::HornCircus => gen(0.9, move |t| {
+            // Da-da-dadada-da.
+            let notes = [523.0, 494.0, 523.0, 554.0, 523.0, 698.0];
+            let k = ((t / 0.15) as usize).min(5);
+            let into = t - k as f32 * 0.15;
+            ((t * notes[k] * TAU).sin() * 2.5).clamp(-1.0, 1.0) * 0.3 * (into / 0.01).min(1.0) * ((0.15 - into) / 0.03).clamp(0.0, 1.0)
+        }),
+        Sfx::Splat => gen(0.25, move |t| nz.next() * 0.5 * exp(t, 0.05) + (t * (300.0 - 700.0 * t) * TAU).sin() * 0.35 * exp(t, 0.07)),
+        Sfx::Chopper => gen(0.4, move |t| {
+            let beat = (t * 10.0) % 1.0;
+            nz.next() * 0.35 * exp(beat, 0.25) * ((0.4 - t) / 0.05).min(1.0)
         }),
     }
 }

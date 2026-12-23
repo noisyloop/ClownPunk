@@ -61,6 +61,8 @@ pub struct Ctx {
     pub dt: f32,
     /// Zombies still standing in this building.
     pub zombies_left: usize,
+    /// Standing in a smoke cloud: nobody can see you.
+    pub hidden: bool,
 }
 
 // ------------------------------------------------------------ kinds ---
@@ -179,9 +181,59 @@ pub enum St {
     Balloons { balloons: Vec<Balloon>, spawn: f32 },
     Haunted { spawn: f32 },
     Chickens { birds: Vec<Bird> },
+    Museum { guards: Vec<Guard>, got: bool },
+    /// Which jewel cases are smashed.
+    Jewels { smashed: [bool; interior::JEWEL_CASES.len()] },
 }
 
 /// Dance floor: 8 x 6 tiles of 3.5 m, centred on the room.
+/// Museum: how far and how wide a guard sees, and how long until they are sure.
+pub const GUARD_RANGE: f32 = 13.0;
+pub const GUARD_HALF: f32 = 0.45;
+const GUARD_SPEED: f32 = 2.6;
+const GUARD_SURE: f32 = 0.45;
+
+/// A museum guard walking up and down a lane.
+#[derive(Clone, Copy, Debug)]
+pub struct Guard {
+    pub pos: Vec2,
+    pub yaw: f32,
+    ends: (Vec2, Vec2),
+    out: bool,
+    /// 0 = bored, 1 = "HEY!"
+    pub alert: f32,
+    pub phase: f32,
+}
+
+impl Guard {
+    fn new(x: f32, z0: f32, z1: f32) -> Guard {
+        Guard { pos: local(x, z0), yaw: (z1 - z0).atan2(0.0), ends: (local(x, z0), local(x, z1)), out: true, alert: 0.0, phase: 0.0 }
+    }
+    fn walk(&mut self, dt: f32) {
+        let goal = if self.out { self.ends.1 } else { self.ends.0 };
+        let to = goal - self.pos;
+        if to.len() < 0.2 {
+            self.out = !self.out;
+        }
+        // Turn round on the spot first, then walk.
+        let turn = angle_diff(to.y.atan2(to.x), self.yaw);
+        self.yaw += turn.clamp(-3.0 * dt, 3.0 * dt);
+        if turn.abs() < 0.3 {
+            self.pos += to.norm() * GUARD_SPEED * dt;
+            self.phase += dt * 5.5;
+        }
+    }
+    fn sees(&self, p: Vec2, solids: &[Obb]) -> bool {
+        let d = p - self.pos;
+        if d.len() > GUARD_RANGE || (d.len() > 1.5 && angle_diff(d.y.atan2(d.x), self.yaw).abs() > GUARD_HALF) {
+            return false;
+        }
+        // Cases are chest high: enough to duck behind.
+        let from = Vec3::from_xz(self.pos, 1.1);
+        !solids.iter().any(|o| o.ray(from, Vec3::from_xz(d.norm(), 0.0), d.len()).is_some())
+    }
+}
+
 pub const DANCE_NX: i32 = 8;
 pub const DANCE_NZ: i32 = 6;
 pub const DANCE_TILE: f32 = 3.5;
@@ -261,6 +313,8 @@ impl Activity {
             Theme::Balloon => (20, 0.0, 6),
             Theme::Haunted => (45, 45.0, 0),
             Theme::PetShop => (8, 60.0, 0),
+            Theme::Museum => (1, 0.0, 3),
+            Theme::Jewelry => (interior::JEWEL_CASES.len() as u32, 20.0, 0),
         };
         let mut a = Activity {
             theme,
@@ -297,6 +351,8 @@ impl Activity {
             Theme::Balloon => "BALLOON POP",
             Theme::Haunted => "NIGHT OF THE CLOWN",
             Theme::PetShop => "CHICKEN CHASE",
+            Theme::Museum => "THE GOLDEN CLOWN",
+            Theme::Jewelry => "SMASH AND GRAB",
         }
     }
 
@@ -314,6 +370,8 @@ impl Activity {
             Theme::Balloon => "Pop 20 balloons before they reach the ceiling. Not the black ones!",
             Theme::Haunted => "Survive 45 seconds until sunrise. The dead keep coming!",
             Theme::PetShop => "The rubber chickens escaped! Skate into all 8 to catch them.",
+            Theme::Museum => "Grab the golden clown at the far end and carry it out. Stay out of the guards' sight!",
+            Theme::Jewelry => "20 seconds! Press E at the glass cases. You keep whatever you grab.",
         }
     }
 
@@ -345,6 +403,8 @@ impl Activity {
             Theme::Balloon => St::Balloons { balloons: Vec::new(), spawn: 0.0 },
             Theme::Haunted => St::Haunted { spawn: 0.5 },
             Theme::PetShop => St::Chickens { birds: self.place_birds(8) },
+            Theme::Museum => St::Museum { guards: guards(), got: false },
+            Theme::Jewelry => St::Jewels { smashed: Default::default() },
         };
     }
 
@@ -715,6 +775,34 @@ impl Activity {
                     }
                 }
             }
+            St::Museum { guards, got } => {
+                let mut caught = None;
+                for g in guards.iter_mut() {
+                    g.walk(dt);
+                    let seen = !ctx.hidden && g.sees(ctx.pos, &self.solids);
+                    g.alert = (g.alert + if seen { dt / GUARD_SURE } else { -dt }).clamp(0.0, 1.0);
+                    if g.alert >= 1.0 {
+                        caught = Some(g.pos);
+                    }
+                }
+                if let Some(at) = caught {
+                    out.strike += 1;
+                    out.sfx(Sfx::Buzz, 0.9);
+                    out.pop(Vec3::from_xz(at, 2.4), "HEY! YOU!");
+                    out.say("Spotted! They threw you back to the entrance.", 3.0);
+                    out.ev.push(Event::MoveTo(CENTRE + LASER_START));
+                    *guards = self::guards();
+                    *got = false;
+                } else if !*got && ctx.pos.dist(CENTRE + interior::STATUE) < 2.4 {
+                    *got = true;
+                    out.sfx(Sfx::Pickup, 0.9);
+                    out.pop(Vec3::from_xz(CENTRE + interior::STATUE, 3.0), "GOT IT!");
+                    out.say("The golden clown! Now sneak it back to the exit.", 4.0);
+                } else if *got && ctx.pos.dist(local(-half.x + 1.2, 0.0)) < 5.0 {
+                    out.gain += 1;
+                }
+            }
+            St::Jewels { .. } => {}
             St::Chickens { birds } => {
                 let solids = &self.solids;
                 for b in birds.iter_mut().filter(|b| !b.caught) {
@@ -777,6 +865,8 @@ impl Activity {
             if self.theme == Theme::Haunted {
                 self.count = self.goal;
                 self.win();
+            } else if self.theme == Theme::Jewelry && self.count > 0 {
+                self.win(); // you keep what you grabbed
             } else {
                 self.lose("Time's up!");
             }
@@ -940,10 +1030,28 @@ impl Activity {
         self.events.push(Event::Sfx(Sfx::Board, 0.6));
     }
 
+    /// Share of the building's loot you got away with.
+    pub fn haul(&self) -> f32 {
+        if self.theme == Theme::Jewelry { self.count as f32 / self.goal as f32 } else { 1.0 }
+    }
+
+    /// The jewel case within reach.
+    fn case_at(&self, pos: Vec2) -> Option<usize> {
+        let St::Jewels { smashed } = &self.st else { return None };
+        let d = |i: usize| local(interior::JEWEL_CASES[i].0, interior::JEWEL_CASES[i].1).dist(pos);
+        (0..smashed.len()).filter(|i| d(*i) < 2.6).min_by(|a, b| d(*a).total_cmp(&d(*b)))
+    }
+    fn smashed(&self, i: usize) -> bool {
+        matches!(&self.st, St::Jewels { smashed } if smashed[i])
+    }
+
     /// What E would do here (shown as the on-screen prompt).
     pub fn prompt(&self, pos: Vec2) -> Option<String> {
         if self.phase != Phase::Play {
             return None;
+        }
+        if let Some(i) = self.case_at(pos) {
+            return (!self.smashed(i)).then(|| "E: Smash!".to_owned());
         }
         let St::Barista { order, cup, .. } = &self.st else { return None };
         let (name, steps) = RECIPES[*order];
@@ -964,6 +1072,19 @@ impl Activity {
             return false;
         }
         let mut out = Out::default();
+        if let Some(i) = self.case_at(pos) {
+            if let St::Jewels { smashed } = &mut self.st {
+                if !smashed[i] {
+                    smashed[i] = true;
+                    out.gain += 1;
+                    out.sfx(Sfx::Pins, 0.8);
+                    let (x, z) = interior::JEWEL_CASES[i];
+                    out.pop(Vec3::from_xz(local(x, z), 2.2), ["SMASH!", "BLING!", "CRASH!"][i % 3]);
+                }
+            }
+            self.apply(out);
+            return true;
+        }
         let used = {
             let St::Barista { order, cup, patience, patience_max } = &mut self.st else { return false };
             let (name, steps) = RECIPES[*order];
@@ -1020,12 +1141,18 @@ impl Activity {
             Theme::Balloon => "balloons",
             Theme::Haunted => "seconds survived",
             Theme::PetShop => "chickens",
+            Theme::Museum => "clown",
+            Theme::Jewelry => "cases",
         };
         if let St::Heist { crack, alarm } = &self.st {
             return match alarm {
                 Some(left) => format!("GET OUT!    LOCKDOWN IN {:.0}", left.max(0.0).ceil()),
                 None => format!("Crack the vault    {:.0}%", (crack / CRACK_SECS * 100.0).min(100.0)),
             };
+        }
+        if let St::Museum { got, .. } = &self.st {
+            let what = if *got { "Sneak it to the EXIT!" } else { "Reach the golden clown" };
+            return format!("{what}    SPOTTED {}/{}", self.strikes, self.max_strikes);
         }
         let mut s = if self.theme == Theme::Bank { "Reach the vault".to_owned() } else { format!("{} / {} {unit}", self.count.min(self.goal), self.goal) };
         if self.time_limit > 0.0 {
@@ -1078,6 +1205,10 @@ fn next_order(cur: usize) -> usize {
         }
     }
     (cur + 1) % RECIPES.len()
+}
+
+fn guards() -> Vec<Guard> {
+    interior::GUARD_LANES.iter().map(|(x, a, b)| Guard::new(*x, *a, *b)).collect()
 }
 
 /// Ten pins in a triangle, head pin first.
@@ -1170,7 +1301,7 @@ mod tests {
         interior::build(theme).solids
     }
     fn ctx(pos: Vec2) -> Ctx {
-        Ctx { pos, hop: 0.0, dt: 1.0 / 60.0, zombies_left: 0 }
+        Ctx { pos, hop: 0.0, dt: 1.0 / 60.0, zombies_left: 0, hidden: false }
     }
     fn start(theme: Theme) -> Activity {
         let mut a = Activity::new(theme, &solids(theme));
@@ -1255,7 +1386,9 @@ mod tests {
                 .filter(|t| t.hit.is_none() && t.z.abs() < 12.0)
                 .min_by(|p, q| (target_pos(p) - eye).len().partial_cmp(&(target_pos(q) - eye).len()).unwrap())
                 .copied();
-            if let Some(tg) = near.filter(|t| t.zombie || clowns < 1) {
+            // ...and not while another one is sliding past it.
+            let alone = |t: &Target| targets.iter().filter(|o| o.hit.is_none() && (target_pos(o) - target_pos(t)).len() < 2.0).count() == 1;
+            if let Some(tg) = near.filter(|t| alone(t) && (t.zombie || clowns < 1)) {
                 let (count, strikes) = (a.count, a.strikes);
                 let dir = (target_pos(&tg) - eye).norm();
                 assert!(a.ray(eye, dir, 80.0).is_some());
@@ -1455,5 +1588,80 @@ mod tests {
         }
         let St::Chickens { birds } = &b.st else { panic!() };
         assert!(birds[0].caught || birds[0].pos.dist(me) > 3.0);
+    }
+
+    #[test]
+    fn museum_guards_catch_you_in_the_open_but_not_in_smoke() {
+        let mut a = start(Theme::Museum);
+        let St::Museum { guards, .. } = &a.st else { panic!() };
+        let g = guards[0];
+        let front = g.pos + Vec2::from_yaw(g.yaw) * 5.0;
+        for _ in 0..40 {
+            a.update(&Ctx { hidden: true, ..ctx(front) });
+        }
+        assert_eq!(a.strikes, 0, "smoke hides you");
+        for _ in 0..35 {
+            a.update(&ctx(front));
+        }
+        assert_eq!(a.strikes, 1);
+        assert!(a.events.iter().any(|e| matches!(e, Event::MoveTo(_))));
+        // Take it and get out.
+        a.update(&ctx(CENTRE + interior::STATUE - Vec2::new(1.5, 0.0)));
+        assert!(matches!(a.st, St::Museum { got: true, .. }));
+        a.update(&ctx(local(-33.0, 0.0)));
+        assert!(won_points(&a).is_some());
+    }
+
+    /// Flood-fill every place you could be, second by second, without ever being
+    /// in a guard's sight: there must be a clean way to the statue and back.
+    #[test]
+    fn the_museum_can_be_robbed_without_being_seen() {
+        let sol = solids(Theme::Museum);
+        let (nx, nz) = (67usize, 43usize);
+        let at = |i: usize| local((i % nx) as f32 - 33.0, (i / nx) as f32 - 21.0);
+        let free: Vec<bool> = (0..nx * nz).map(|i| sol.iter().all(|o| o.push_out(at(i), 0.5).is_none())).collect();
+        let nearest = |p: Vec2| (0..nx * nz).filter(|i| free[*i]).min_by(|a, b| at(*a).dist(p).total_cmp(&at(*b).dist(p))).unwrap();
+        let mut gs = guards();
+        let mut start = nearest(CENTRE + LASER_START);
+        for goal in [nearest(CENTRE + interior::STATUE - Vec2::new(2.0, 0.0)), nearest(local(-31.0, 0.0))] {
+            let mut here = vec![false; nx * nz];
+            here[start] = true;
+            let mut steps = 0;
+            while !here[goal] {
+                steps += 1;
+                assert!(steps < 600, "no clean route");
+                // One metre every 0.2 s: 5 m/s, an easy pace with a light bag.
+                gs.iter_mut().for_each(|g| (0..12).for_each(|_| g.walk(1.0 / 60.0)));
+                here = (0..nx * nz)
+                    .map(|i| {
+                        let (x, z) = (i % nx, i / nx);
+                        let near = here[i] || (x > 0 && here[i - 1]) || (x + 1 < nx && here[i + 1]) || (z > 0 && here[i - nx]) || (z + 1 < nz && here[i + nx]);
+                        near && free[i] && gs.iter().all(|g| !g.sees(at(i), &sol))
+                    })
+                    .collect();
+            }
+            start = goal;
+        }
+    }
+
+    #[test]
+    fn smash_and_grab_pays_for_what_you_smash() {
+        let mut a = start(Theme::Jewelry);
+        for (x, z) in interior::JEWEL_CASES.into_iter().take(7) {
+            let p = local(x - 1.6, z);
+            assert!(a.prompt(p).is_some());
+            assert!(a.interact(p));
+            assert!(a.prompt(p).is_none(), "already smashed");
+        }
+        for _ in 0..(21 * 60) {
+            a.update(&ctx(local(-20.0, 0.0)));
+        }
+        assert!(won_points(&a).is_some());
+        assert_eq!(a.haul(), 0.5);
+        let mut b = start(Theme::Jewelry);
+        for _ in 0..(20 * 60 + 5) {
+            b.update(&ctx(local(-20.0, 0.0)));
+        }
+        assert!(matches!(b.phase, Phase::Lost(_)), "empty-handed");
     }
 }

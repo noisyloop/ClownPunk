@@ -5,7 +5,7 @@ use super::*;
 use crate::config::*;
 use crate::cops::{self, Cop, CopState};
 use crate::drone::DroneEvent;
-use crate::heist::{self, Upgrade};
+use crate::heist::{self, Gadget, Upgrade, STYLES};
 
 /// Police cars parked across the road, with a gap to squeeze through.
 pub struct Roadblock {
@@ -69,7 +69,17 @@ impl Game {
     // ------------------------------------------------------------- shop ---
 
     pub(super) fn update_shop(&mut self, input: &Input) {
-        if let Some(&u) = (input.weapon as usize).checked_sub(1).and_then(|i| Upgrade::ALL.get(i)) {
+        if input.page != 0 {
+            self.shop_page = (self.shop_page as i32 + input.page as i32).rem_euclid(3) as usize;
+            self.shop_note.clear();
+            self.play(Sfx::Switch, 0.5);
+        }
+        let key = (input.weapon as usize).checked_sub(1);
+        if self.shop_page > 0 {
+            if let Some(i) = key {
+                self.shop_goods(i);
+            }
+        } else if let Some(&u) = key.and_then(|i| Upgrade::ALL.get(i)) {
             let old = self.level(u);
             if heist::buy(&mut self.save, u) {
                 save::store(&self.save);
@@ -86,6 +96,30 @@ impl Game {
             self.mode = Mode::Title;
         } else if input.quit {
             self.quit = true;
+        }
+    }
+
+    /// Buy item `i` on the gadget or the style page.
+    fn shop_goods(&mut self, i: usize) {
+        let (ok, note) = if self.shop_page == 1 {
+            let Some(&g) = Gadget::ALL.get(i) else { return };
+            let full = self.save.gadgets[i] >= GADGET_MAX;
+            let ok = heist::buy_gadget(&mut self.save, g);
+            (ok, if ok { format!("One {} for your pocket.", g.label().0) } else if full { "Your pockets are full of those.".to_owned() } else { "Not enough money. Go rob something!".to_owned() })
+        } else {
+            let Some(st) = STYLES.get(i) else { return };
+            let ok = heist::use_style(&mut self.save, i);
+            let on = self.save.worn[st.2 as usize] == i as u32 + 1;
+            (ok, if !ok { "Not enough money. Go rob something!".to_owned() } else if on { format!("{}: looking good!", st.0) } else { "Back to plain.".to_owned() })
+        };
+        if ok {
+            save::store(&self.save);
+        }
+        self.shop_note = note;
+        self.play(if ok { Sfx::Cash } else { Sfx::Buzz }, 0.7);
+        if ok && self.shop_page == 2 && (3..5).contains(&i) {
+            let horn = self.horn();
+            self.play(horn, 0.9);
         }
     }
 
@@ -122,6 +156,11 @@ impl Game {
     pub(super) fn rob(&mut self, di: usize) -> String {
         let theme = self.world.doors[di].theme;
         let (cash, kg) = heist::loot(theme);
+        // Smash and grab: only what you had time to take.
+        let share = self.activity.as_ref().map_or(1.0, |a| a.haul());
+        let (cash, kg) = ((cash as f32 * share) as u32, kg * share);
+        self.tally.quiet_bank |= theme == interior::Theme::Bank && self.wanted.stars == 0;
+        self.tally.golden_clown |= theme == interior::Theme::Museum;
         let cash = (cash as f32 * rand_range(0.085, 0.115)).round() as u32 * 10;
         let got = self.stash(cash, kg);
         // The casino's alarm already raised the stars.
@@ -138,7 +177,8 @@ impl Game {
     /// The run is over: bank the bag if you crossed the finish, else lose it.
     pub(super) fn settle_bag(&mut self) {
         if self.mode == Mode::Won {
-            self.banked = self.bag.cash;
+            self.job_paid = if self.job.done(&self.tally, self.bag.cash) { self.job.label().1 } else { 0 };
+            self.banked = (self.bag.cash as f32 * self.save.difficulty.pay()).round() as u32 + self.job_paid;
             self.save.money = self.save.money.saturating_add(self.banked);
         } else {
             self.lost = self.bag.cash;
@@ -201,7 +241,7 @@ impl Game {
     // ------------------------------------------------------------- cops ---
 
     /// Where the player is and how high their head is.
-    fn suspect(&self) -> (Vec2, f32) {
+    pub(super) fn suspect(&self) -> (Vec2, f32) {
         if self.flying {
             return (self.ufo.pos, self.ufo.y);
         }
@@ -217,7 +257,8 @@ impl Game {
         let (at, head) = self.suspect();
         let boxes = self.obstacles(self.drive);
         let stars = self.wanted.stars;
-        let run = COP_SPEED[(stars.max(1) - 1) as usize];
+        let level = self.save.difficulty;
+        let run = COP_SPEED[(stars.max(1) - 1) as usize] * level.cop_speed();
         let drone = self.drone.active.then_some(self.drone.pos);
 
         // Look, then walk.
@@ -228,8 +269,13 @@ impl Game {
                 c.sees = false;
                 continue;
             }
-            c.sees = stars > 0 && c.can_see(at, head, &boxes);
-            if c.sees {
+            c.view = VIEW_RANGE * level.view();
+            // A closer clown is a better clown.
+            let decoy = self.street.decoys.iter().filter(|_| stars > 0).map(|d| d.pos).find(|d| c.pos.dist(*d) < DECOY_RANGE.min(c.pos.dist(at) + 12.0));
+            c.sees = stars > 0 && decoy.is_none() && c.can_see(at, head, &boxes) && !crate::street::smoke_between(&self.street.smoke, c.pos, at);
+            if let Some(d) = decoy {
+                c.investigate(d);
+            } else if c.sees {
                 c.spot(at);
                 seer = Some(c.pos);
             } else if let Some(d) = drone.filter(|d| c.can_see(d.xz(), d.y, &boxes)) {
@@ -262,7 +308,7 @@ impl Game {
                 self.wanted.unseen = 0.0;
             }
         } else {
-            if self.wanted.tick(seer.is_some(), dt) {
+            if self.wanted.tick(seer.is_some(), dt / level.cool()) {
                 self.play(Sfx::Ding, 0.5);
                 if self.wanted.stars == 0 {
                     self.say("You lost them!", 2.5);
@@ -282,7 +328,8 @@ impl Game {
         self.cops.retain(|c| !c.extra || c.pos.dist(at) < if stars == 0 { 60.0 } else { 150.0 });
         self.cop_cd -= dt;
         let hunting = self.cops.iter().filter(|c| c.extra).count();
-        if hunting >= COP_COUNT[stars as usize] || self.cop_cd > 0.0 || self.wanted.unseen > COOL_SECS * 0.4 {
+        let want = COP_COUNT[stars as usize] + if stars > 0 { self.save.difficulty.extra() } else { 0 };
+        if hunting >= want || self.cop_cd > 0.0 || self.wanted.unseen > COOL_SECS * 0.4 {
             return;
         }
         self.cop_cd = COP_SPAWN_EVERY;
@@ -314,7 +361,7 @@ impl Game {
                 && x < world::FINISH_X - 30.0
                 && !world::in_clear_zone(x - 6.0)
                 && !world::in_clear_zone(x + 6.0)
-                && self.world.statics.iter().all(|o| o.height > 10.0 || (o.center.x - x).abs() > 8.0)
+                && self.world.statics.iter().all(|o| o.height > 10.0 || (o.center.x - x).abs() > 8.0 || (o.center.y - world::road_z(o.center.x)).abs() > 15.5)
                 && self.cars.iter().all(|o| o.pos.dist(c) > 18.0)
                 && self.ufo.pos.dist(c) > 20.0
         });
@@ -337,7 +384,7 @@ impl Game {
             return;
         }
         let reach = if self.drive.is_some() { 3.0 } else { player::RADIUS + cops::RADIUS + 0.25 };
-        let grab = self.cops.iter().position(|c| c.state == CopState::Chase && c.recoil <= 0.0 && c.pos.dist(at) < reach);
+        let grab = self.cops.iter().position(|c| c.state == CopState::Chase && c.blind <= 0.0 && c.recoil <= 0.0 && c.pos.dist(at) < reach);
         if let Some(ci) = self.drive {
             let stuck = grab.is_some() && self.cars[ci].speed.abs() < DRAG_SPEED && !self.cars[ci].airborne;
             self.drag_t = if stuck { self.drag_t + dt } else { 0.0 };
@@ -432,7 +479,8 @@ impl Game {
         }
         if input.interact && self.drone.honk_cd <= 0.0 {
             self.drone.honk_cd = HONK_COOLDOWN;
-            self.play(Sfx::Honk, 0.9);
+            let horn = self.horn();
+            self.play(horn, 0.9);
             self.popups.push(Popup { pos: at + Player::look_dir(self.drone.yaw, 0.0) * 5.0, text: "HONK HONK!", ttl: 0.9 });
             self.noise(at.xz(), HONK_NOISE);
         }
@@ -440,13 +488,14 @@ impl Game {
             self.tag_cop(&boxes);
         }
         if (input.shoot || input.fire_held) && self.drone.shoot_cd <= 0.0 {
-            self.drone.shoot_cd = DRONE_GUN_COOLDOWN;
+            self.drone.shoot_cd = DRONE_GUN_COOLDOWN * (1.0 - DRONE_GUN_PER_LEVEL).powi(self.level(Upgrade::Gun) as i32);
             self.drone.battery = (self.drone.battery - DRONE_GUN_COST).max(0.0);
             let dir = Player::look_dir(self.drone.yaw, self.drone.pitch);
             self.play(Sfx::Cannon, 0.4);
             self.shoot(at, dir, at + dir * 1.2 - Vec3::new(0.0, 0.35, 0.0), &boxes, true, 1.0, DRONE_GUN_RANGE);
             self.noise(at.xz(), PISTOL_NOISE);
         }
+        self.magnet();
         if self.drone.carrying.is_none() {
             if let Some(i) = self.parcels.iter().position(|p| (*p - at).len() < 2.2) {
                 self.drone.carrying = Some(self.parcels.swap_remove(i));

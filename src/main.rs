@@ -19,11 +19,13 @@ mod math;
 mod music;
 mod platform;
 mod player;
+mod pursuit;
 mod render;
 mod save;
 mod sfx;
 mod smoke;
 mod state;
+mod street;
 mod ufo;
 mod world;
 mod zombies;
@@ -37,6 +39,7 @@ async fn app() {
     platform::start_music(&music::wav_bytes()).await;
     platform::load_sfx(&sfx::Sfx::ALL.map(sfx::wav_bytes)).await;
     let mut game = Game::new();
+    game.hand_out_presents();
     let mut accumulator = 0.0f32;
     let mut input = platform::Input::default();
 
@@ -72,6 +75,7 @@ async fn app() {
         input.drone |= fresh.drone;
         input.shop |= fresh.shop;
         input.weapon = if fresh.weapon != 0 { fresh.weapon } else { input.weapon };
+        input.page = if fresh.page != 0 { fresh.page } else { input.page };
         input.weapon_step += fresh.weapon_step;
         input.look_dx += fresh.look_dx;
         input.look_dy += fresh.look_dy;

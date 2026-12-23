@@ -39,6 +39,14 @@ GL drawing, audio, random numbers).
   <sub>Banked loot buys upgrades.</sub>
 </p>
 <p align="center">
+  <img src="docs/chief.png" alt="The police chief's helicopter with its searchlight" width="720"><br>
+  <sub>Three stars for too long: the chief. Shoot him down.</sub>
+</p>
+<p align="center">
+  <img src="docs/pies.png" alt="Throwing pies at faces above the pie stand" width="720"><br>
+  <sub>The pie stand.</sub>
+</p>
+<p align="center">
   <img src="docs/skate.png" alt="Skating down the neon Strip and shooting a zombie" width="720"><br>
   <sub>Skating the neon Strip, shooting zombies with the wobbly pistol.</sub>
 </p>
@@ -75,7 +83,8 @@ Linux only. Unpack and run `clownpunk`:
 
 | System | Download |
 |--------|----------|
-| Linux (64-bit) | [clownpunk-0.8.1-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.1-linux-x64.zip) (0.8.1, newest: drone gun and money sacks) |
+| Linux (64-bit) | [clownpunk-0.9.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.9.0-linux-x64.zip) (0.9.0, newest: difficulty, street life, police cars, gadgets) |
+| Linux (64-bit) | [clownpunk-0.8.1-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.1-linux-x64.zip) (0.8.1, drone gun and money sacks) |
 | Linux (64-bit) | [clownpunk-0.8.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.0-linux-x64.zip) (0.8.0, the heist update) |
 | Linux (64-bit) | [clownpunk-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-linux-x64.zip) (0.4.0, the older version) |
 
@@ -116,13 +125,14 @@ turn the music off.
 | **Left click**         | shoot the pistol                           | -                       |
 | **Shift** (hold)       | turbo: a burst of speed (tank drains, then refills) | nitro: far past top speed, works in the air too |
 | **Right click** / **G**| **clown lasers** (when the power bar is full) | same, from the car   |
-| **E**                  | get into the nearest car, or board the parked UFO (stand next to it) | -    |
+| **E**                  | get into the nearest car, board the parked UFO, use what you stand next to | honk |
+| **1 / 2 / 3 / 4**      | gadgets: banana peel / smoke bomb / decoy clown / cream pie | the first three, out of the back |
 | **F**                  | -                                          | get out of the car      |
 | **Esc**                | pause / resume                             | pause / resume          |
 | **R**                  | restart (pause, Game Over and Win screens) | same                    |
 | **M**                  | music on / off                             | same                    |
 | **Q**                  | launch the drone (in menus: quit)          | -                       |
-| **B**                  | upgrade shop (title and end screens; **1-5** buy) | same             |
+| **B**                  | shop (title and end screens; **Tab** turns the page, number keys buy) | same |
 
 ### Flying the drone
 
@@ -154,7 +164,7 @@ turn the music off.
 ### The heist
 
 * **Rob buildings.** Beat the activity behind a glowing door and its loot goes in your bag:
-  $300 for the donut shop, up to about $1,500 for the casino.
+  $300 for the donut shop, up to $2,500 for the museum's golden clown (which weighs 24 kg).
 * **Loose cash.** Money sacks ($40, yellow light) lie in the parking lot and along the Strip.
   Skate or drive over them. Your loot shows in your left hand, or on the dash, and grows as
   the bag fills; the exact amount is on the **BAG** line, top left.
@@ -164,15 +174,60 @@ turn the music off.
   yours for good. Lose all your hearts, restart or quit and the whole bag is gone.
 * **Wanted level.** Each robbery adds a star, up to 3 (the casino adds 2). More stars
   mean more and faster cops, and at 3 there are **roadblocks**: aim for the gap. Stay out of
-  every cop's sight for 12 s to lose a star. The timer stops while you're in a building.
-* **Cops** see 28 m ahead in a cone, but not through walls, and they hear your pistol.
+  every cop's sight for 13 s to lose a star. The timer stops while you're in a building.
+* **Cops** see 31 m ahead in a cone, but not through walls, and they hear your pistol.
   They patrol, investigate noises, chase, search where they last saw you and give up. A
   tackle costs a heart, and they drag you out of a stopped car. The pistol and the lasers
   stun them for 5 s, a car for 10 s (and another star). Your crew leaves cops alone.
 * **The drone.** 45 s of battery (it recharges slowly), 120 m of range. It can fetch the gifts
   hanging from balloons ($200 each): fly them back to your body. Your body stays behind and
   can be attacked. Hit a wall at speed, or fly low past a cop, and it's wrecked for the run.
-* **Upgrades.** Bigger bag, faster board, extra heart, longer turbo, bigger drone battery.
+* **Upgrades.** Bigger bag, faster board, extra heart, longer turbo, bigger drone battery,
+  faster drone gun, and a magnet that pulls money sacks to the drone.
+
+### Difficulty
+
+Press **1**, **2** or **3** on the title or end screen. The choice is remembered.
+
+| | Cops | Money you bank |
+|---|---|---|
+| **Easy** | slower, see less far, give up sooner | 80% |
+| **Normal** | a bit tougher than in 0.8 | 100% |
+| **Hard** | faster, see further, more of them, a tougher chief | 150% |
+
+### Presents
+
+The first time you start this version you get **$500** and some gadgets, and **$100** once a day after that.
+
+### Out on the street
+
+* **Cash machines** ("SMASH ME!"): five shots, or one good hit with a car, and six money sacks fly
+  out. That's a star, so grab them quickly.
+* **The armored truck** drives up and down the Strip under a gold beam. Ram it: every hard hit
+  drops three sacks, and the fourth wrecks it and drops eight more.
+* **Pie stands**: 20 seconds of throwing pies at sliding faces, $20 a hit, and three pies to take
+  away. Each stand works once a run.
+* **Stunts**: the first big jump off each ramp pays $50, and flying through the ring behind it $100.
+* **Drone races**: launch the drone near a "DRONE RACE" sign and fly through the first gate. All
+  eight gates in 18 seconds pay $300.
+* **Slot machines** in the casino: $20 of your loot a spin, up to $400 back. The house wins in the end.
+* **A job** (top left) is picked for every run, such as "Smash 3 ATMs" or "Rob the bank with no
+  stars". Do it and reach the arch for a $400-$1,000 bonus.
+
+### Police cars and the chief
+
+* At two stars **police cars** chase your car. They ram you: every third hard hit costs a heart.
+  Outrun them with turbo, drop a banana, or hit them hard for a TAKEDOWN. If you're on foot they
+  stop and let two officers out.
+* Eight seconds at three stars brings **the chief** in a helicopter. His searchlight gives you
+  away and marks where he drops donut bombs: get out of the circle. Any gun hurts him, the drone's
+  too. Shoot him down (once a run) for 12 sacks and one star less.
+
+### Gadgets and style
+
+* **Banana peel** trips cops and spins police cars. **Smoke bomb**: nobody sees through it for 10 s,
+  not even museum guards. **Decoy clown**: cops chase it for 12 s. **Cream pie** blinds a cop for 7 s.
+* The shop's third page sells outfits, horns and car paint. They're just for looks.
 
 ### Everything else
 
@@ -236,7 +291,7 @@ turn the music off.
     Your money, upgrades, best score, best combo and run count are saved to `~/.local/share/clownpunk/save.txt`
     (`%APPDATA%` on Windows, or `$CLOWNPUNK_SAVE`). The Game Over and Win screens show a summary.
     **M** mutes the music and the sound effects (all synthesised in code).
-17. **Buildings.** Twelve buildings along the Strip have a glowing **door** in the sidewalk
+17. **Buildings.** Fourteen buildings along the Strip have a glowing **door** in the sidewalk
     wall (a beacon, a sign and a floor mat; look for the tall coloured light beams). On foot,
     stand at one and press **E** to go in. **Every door is a different activity**, dealt out in
     a random order each run:
@@ -255,6 +310,8 @@ turn the music off.
     | Balloon shop | **Balloon Pop** | Shoot 20 balloons before they reach the ceiling. Not the black ones! |
     | Haunted hotel | **Night of the Clown** | Survive 45 s while the dead climb out of their coffins. |
     | Pet shop | **Chicken Chase** | The rubber chickens escaped: skate into all 8 in 60 s (corner them!). |
+    | Museum | **The Golden Clown** | Sneak past four guards (you can see where they look), grab the golden clown at the far end and carry it out. Spotted 3 times and it starts over. |
+    | Jewelry store | **Smash and Grab** | 20 s to smash as many glass cases as you can (**E**). You keep the share you smashed. |
 
     Each activity counts down **GET READY**, then shows its progress, time and misses under the
     objective banner. Fail and it restarts after 3 seconds. Win and you get 500 points (plus a
@@ -282,17 +339,20 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/ufo.rs` | **Flying saucers**: your UFO's flight model, wild saucer wandering, and the **collision-avoidance AI** (`avoidance`). |
 | `src/allies.rs` | Your **clown crew**: follow / ride / shoot. |
 | `src/config.rs` | **Every tuning number for the heist**: loot, cops, drone, upgrade prices. |
-| `src/heist.rs` | The heist **rules**: loot bag, wanted level, upgrade shop. |
+| `src/heist.rs` | The heist **rules**: loot bag, wanted level, shop, difficulty, presents, jobs, slot odds. |
 | `src/cops.rs` | Cop **AI** (patrol / investigate / chase / search / return / stunned) and vision. |
 | `src/drone.rs` | The **drone**: flight, battery, signal, crashing. |
 | `src/state/crime.rs` | Connects all of that to the world: robberies, police response, roadblocks, tagging. |
+| `src/street.rs` | **Street life**: cash machines, armored truck, pie stand, rings, drone races, dropped gadgets. |
+| `src/pursuit.rs` | How **police cars** drive and how the **chief** flies. |
+| `src/state/street.rs`, `src/state/pursuit.rs` | Connect those two to you, the cops and the bag. |
 | `src/zombies.rs` | Zombie **AI states** (walking / dead) and bullet hit volumes. |
 | `src/world.rs` | The static level: lot, the **winding Strip** (`road_z`), **ramps**, casinos, lamps, palms, obstacles. |
 | `src/collision.rs` | **Collision and raycasting**: circle-vs-oriented-box push-out, ray-vs-box (slab), ray-vs-sphere. |
-| `src/render.rs` | Draws the scene, first-person hands/board/dashboard, HUD and menus, using only `platform`. |
+| `src/render.rs` | Draws the scene, first-person hands/board/dashboard, HUD and menus, using only `platform`. `src/render/street.rs` holds the street and police pictures. |
 | `src/platform.rs` | **The only file that calls macroquad.** Window, input, camera, drawing, random. |
 | `src/math.rs` | Tiny `Vec2` / `Vec3` / `Mat3` / `Color` so gameplay does not depend on any engine's types. |
-| `src/interior.rs` | **Building interiors** (twelve themes): floor plan, furniture, collision boxes. |
+| `src/interior.rs` | **Building interiors** (fourteen themes): floor plan, furniture, collision boxes. |
 | `src/activity.rs` | The **mini-game behind every door** (dance-off, barista rush, bowling, laser maze...): one small state machine per activity, fed by the game each tick. |
 | `src/sfx.rs` | The **sound effects** (shots, booms, shield, pickups...), synthesised at startup. |
 | `src/save.rs` | The tiny plain-text **save file** (best score and stats). |

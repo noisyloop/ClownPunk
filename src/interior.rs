@@ -27,10 +27,12 @@ pub enum Theme {
     Balloon,
     Haunted,
     PetShop,
+    Museum,
+    Jewelry,
 }
 
 impl Theme {
-    pub const ALL: [Theme; 12] = [
+    pub const ALL: [Theme; 14] = [
         Theme::Casino,
         Theme::Club,
         Theme::Arcade,
@@ -43,6 +45,8 @@ impl Theme {
         Theme::Balloon,
         Theme::Haunted,
         Theme::PetShop,
+        Theme::Museum,
+        Theme::Jewelry,
     ];
 
     /// Half the floor size (x = length, z = width).
@@ -60,6 +64,8 @@ impl Theme {
             Theme::Balloon => Vec2::new(28.0, 18.0),
             Theme::Haunted => Vec2::new(30.0, 20.0),
             Theme::PetShop => Vec2::new(30.0, 20.0),
+            Theme::Museum => Vec2::new(34.0, 22.0),
+            Theme::Jewelry => Vec2::new(26.0, 17.0),
         }
     }
     /// Zombies waiting inside when you walk in (only the casino heist starts with any).
@@ -84,6 +90,8 @@ impl Theme {
             Theme::Balloon => 2,
             Theme::Haunted => 4,
             Theme::PetShop => 5,
+            Theme::Museum => 3,
+            Theme::Jewelry => 1,
         }
     }
     pub fn names(self) -> &'static [&'static str] {
@@ -100,6 +108,8 @@ impl Theme {
             Theme::Balloon => &["BIG POP BALLOONS", "HOT AIR HOUSE", "BALLOON BOUTIQUE"],
             Theme::Haunted => &["HAUNTED HOTEL", "CRYPT NIGHT MOTEL", "GRAVE TIMES INN"],
             Theme::PetShop => &["RUBBER CHICKEN PETS", "CLUCK STOP PET SHOP", "BAWK BAWK PETS"],
+            Theme::Museum => &["MUSEUM OF CLOWNS", "HALL OF HONKS", "THE RED NOSE GALLERY"],
+            Theme::Jewelry => &["ICE ICE CLOWN", "BLING RING JEWELS", "CARATS & CREAM"],
         }
     }
 }
@@ -250,6 +260,15 @@ pub const BELL_Y: f32 = 4.8;
 pub const CASINO_VAULT: Vec2 = Vec2::new(33.0, 0.0);
 /// Haunted hotel: the coffins the dead climb out of.
 pub const COFFINS: [(f32, f32); 6] = [(12.0, -12.0), (12.0, 12.0), (20.0, -6.0), (20.0, 6.0), (26.0, -14.0), (26.0, 14.0)];
+
+/// Museum: the golden clown, and the lanes the guards walk (x, start z, end z).
+pub const STATUE: Vec2 = Vec2::new(29.0, 0.0);
+pub const GUARD_LANES: [(f32, f32, f32); 4] = [(-12.0, -18.0, 18.0), (0.0, 18.0, -18.0), (12.0, -18.0, 18.0), (23.0, 15.0, -15.0)];
+/// Jewelry store: the glass cases.
+pub const JEWEL_CASES: [(f32, f32); 14] = [
+    (-10.0, -10.0), (-10.0, 0.0), (-10.0, 10.0), (-2.0, -10.0), (-2.0, 0.0), (-2.0, 10.0), (6.0, -10.0),
+    (6.0, 0.0), (6.0, 10.0), (14.0, -10.0), (14.0, 0.0), (14.0, 10.0), (21.0, -5.0), (21.0, 5.0),
+];
 
 pub fn build(theme: Theme) -> Built {
     let half = theme.half();
@@ -410,6 +429,20 @@ pub fn build(theme: Theme) -> Built {
             }
             for (x, z) in [(-6.0, -7.0), (8.0, 7.0), (18.0, -6.0), (-8.0, 9.0)] {
                 add!(x, z, 0.0, FurnKind::FunBox, 5);
+            }
+        }
+        Theme::Museum => {
+            // Rows of cases to hide behind, with the guards' lanes between them.
+            for (i, x) in [-18.0, -6.0, 6.0, 18.0].into_iter().enumerate() {
+                for z in [-14.0, -6.0, 6.0, 14.0] {
+                    add!(x, z, 0.0, FurnKind::Display, i);
+                }
+                add!(x, 0.0, 0.0, FurnKind::Pillar, n);
+            }
+        }
+        Theme::Jewelry => {
+            for (i, (x, z)) in JEWEL_CASES.into_iter().enumerate() {
+                put(x, z, 0.0, FurnKind::Display, i, Vec2::new(0.6, 1.2));
             }
         }
     }

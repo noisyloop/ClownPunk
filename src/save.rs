@@ -3,6 +3,7 @@
 //! Lives in `$CLOWNPUNK_SAVE` if set, else `$XDG_DATA_HOME/clownpunk/save.txt`
 //! or `~/.local/share/clownpunk/save.txt` (`%APPDATA%\clownpunk\save.txt` on Windows).
 //! One `key=value` per line. Missing or broken files just mean "no save".
+use crate::heist::{Difficulty, STYLES};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -14,10 +15,28 @@ pub struct Save {
     /// Loot banked at the finish arch and not spent yet.
     pub money: u32,
     /// Level of each `heist::Upgrade`, in `Upgrade::ALL` order.
-    pub upgrades: [u32; 5],
+    pub upgrades: [u32; 7],
+    /// How many of each `heist::Gadget` you carry.
+    pub gadgets: [u32; 4],
+    /// Which `heist::STYLES` you own (one bit each) and which you wear:
+    /// outfit, horn, paint (index + 1, 0 = the plain one).
+    pub styles: u32,
+    pub worn: [u32; 3],
+    pub difficulty: Difficulty,
+    /// 1 once the starter pack was handed out, and the day of the last gift.
+    pub starter: u32,
+    pub gift_day: u32,
 }
 
-const UPGRADE_KEYS: [&str; 5] = ["up_bag", "up_board", "up_heart", "up_turbo", "up_battery"];
+const UPGRADE_KEYS: [&str; 7] = ["up_bag", "up_board", "up_heart", "up_turbo", "up_battery", "up_gun", "up_magnet"];
+const GADGET_KEYS: [&str; 4] = ["bananas", "smokes", "decoys", "pies"];
+const WORN_KEYS: [&str; 3] = ["outfit", "horn", "paint"];
+
+impl Save {
+    pub fn owns(&self, style: usize) -> bool {
+        self.styles & (1 << style) != 0
+    }
+}
 
 fn path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("CLOWNPUNK_SAVE") {
@@ -49,12 +68,27 @@ pub fn parse(text: &str) -> Save {
             "total_saucers" => s.total_saucers = v,
             "runs" => s.runs = v,
             "money" => s.money = v,
+            "styles" => s.styles = v & ((1 << STYLES.len()) - 1),
+            "starter" => s.starter = v.min(1),
+            "gift_day" => s.gift_day = v,
+            "difficulty" => s.difficulty = Difficulty::ALL.into_iter().find(|d| *d as u32 == v).unwrap_or_default(),
             k => {
                 // Clamped, so a hand-edited file can't ask for a level that doesn't exist.
                 if let Some(i) = UPGRADE_KEYS.iter().position(|u| *u == k) {
                     s.upgrades[i] = v.min(crate::config::UPGRADES[i].1);
+                } else if let Some(i) = GADGET_KEYS.iter().position(|u| *u == k) {
+                    s.gadgets[i] = v.min(crate::config::GADGET_MAX);
+                } else if let Some(i) = WORN_KEYS.iter().position(|u| *u == k) {
+                    s.worn[i] = v;
                 }
             }
+        }
+    }
+    // Only wear what you own, where it belongs.
+    for (slot, w) in s.worn.iter_mut().enumerate() {
+        let i = (*w as usize).wrapping_sub(1);
+        if STYLES.get(i).is_none_or(|st| st.2 as usize != slot || s.styles & (1 << i) == 0) {
+            *w = 0;
         }
     }
     s
@@ -65,6 +99,10 @@ pub fn render(s: &Save) -> String {
     for (k, v) in UPGRADE_KEYS.iter().zip(s.upgrades) {
         out += &format!("{k}={v}\n");
     }
+    for (k, v) in GADGET_KEYS.iter().zip(s.gadgets).chain(WORN_KEYS.iter().zip(s.worn)) {
+        out += &format!("{k}={v}\n");
+    }
+    out += &format!("styles={}\nstarter={}\ngift_day={}\ndifficulty={}\n", s.styles, s.starter, s.gift_day, s.difficulty as u32);
     out
 }
 
@@ -118,9 +156,10 @@ mod tests {
 
     #[test]
     fn round_trips_and_ignores_garbage() {
-        let s = Save { high_score: 1234, best_combo: 5, total_saucers: 77, runs: 3, money: 4200, upgrades: [1, 2, 1, 3, 0] };
+        let s = Save { high_score: 1234, best_combo: 5, total_saucers: 77, runs: 3, money: 4200, upgrades: [1, 2, 1, 3, 0, 2, 1], gadgets: [1, 0, 9, 4], styles: 0b1_0000_1001, worn: [1, 4, 9], difficulty: Difficulty::Hard, starter: 1, gift_day: 20_000 };
         assert_eq!(parse(&render(&s)), s);
         assert_eq!(parse("nonsense\nhigh_score=abc\nruns=2\n"), Save { runs: 2, ..Default::default() });
+        assert_eq!(parse("outfit=3\nhorn=1\nstyles=1").worn, [0; 3], "not owned, or not a horn");
         assert_eq!(parse("up_heart=999").upgrades[2], crate::config::UPGRADES[2].1, "levels are clamped");
     }
 

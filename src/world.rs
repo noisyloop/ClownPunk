@@ -251,7 +251,8 @@ impl World {
             let mut next_k = if side > 0.0 { 0 } else { 1 };
             let mut next_door = slot(next_k);
             while x < FINISH_X + 40.0 {
-                let width = rand_range(15.0, 27.0);
+                // A door needs 17 m of front, so don't roll a narrow one when it's due.
+                let width = rand_range(if x + 8.5 >= next_door { 17.0 } else { 15.0 }, 27.0);
                 let depth = rand_range(18.0, 30.0);
                 let height = rand_range(16.0, 52.0);
                 let xc = x + width * 0.5;

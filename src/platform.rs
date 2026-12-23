@@ -85,7 +85,8 @@ pub struct Input {
     pub music: bool,    // (edge) M, toggles the music
     pub drone: bool,    // (edge) Q while playing: launch / recall the drone
     pub shop: bool,     // (edge) B, opens the upgrade shop from menus
-    pub weapon: u8,     // (edge) 1/2/3 selects a UFO weapon, 1-5 buys an upgrade (0 = none)
+    pub weapon: u8,     // (edge) 1-9: UFO weapon, gadget, shop item or difficulty (0 = none)
+    pub page: i8,       // (edge) Tab / arrows: +1 next / -1 previous shop page
     pub weapon_step: i8, // (edge) mouse wheel: +1 next / -1 previous weapon
     /// Mouse movement this frame in pixels (+x right, +y down); 0 unless captured.
     pub look_dx: f32,
@@ -110,6 +111,7 @@ impl Input {
         self.drone = false;
         self.shop = false;
         self.weapon = 0;
+        self.page = 0;
         self.weapon_step = 0;
         self.look_dx = 0.0;
         self.look_dy = 0.0;
@@ -179,10 +181,11 @@ pub fn poll_input() -> Input {
         music: is_key_pressed(KeyCode::M),
         drone: is_key_pressed(KeyCode::Q),
         shop: is_key_pressed(KeyCode::B),
-        weapon: [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5]
+        weapon: [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6, KeyCode::Key7, KeyCode::Key8, KeyCode::Key9]
             .iter()
             .position(|k| is_key_pressed(*k))
             .map_or(0, |i| i as u8 + 1),
+        page: (is_key_pressed(KeyCode::Tab) || is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D)) as i8 - (is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A)) as i8,
         weapon_step: {
             let w = mouse_wheel().1;
             if w > 0.0 { 1 } else if w < 0.0 { -1 } else { 0 }
