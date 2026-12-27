@@ -521,7 +521,7 @@ impl Smoke {
                 219 => self.shot("style"),
                 // The sights and the people, on a fresh street.
                 221 => {
-                    *game = Game::new();
+                    *game = Game::fresh();
                     game.mode = Mode::Playing;
                     game.zombies.clear();
                     game.saucers.clear();

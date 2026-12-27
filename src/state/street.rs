@@ -40,7 +40,7 @@ impl Game {
         let mut x = world::STRIP_START + 65.0;
         while x < world::FINISH_X - 120.0 {
             if let Some((pos, front)) = self.kerb(x, side) {
-                let a = Atm { pos, yaw: front.y.atan2(front.x), hp: ATM_HP };
+                let a = Atm { pos, yaw: front.y.datan2(front.x), hp: ATM_HP };
                 self.world.statics.push(a.obb());
                 self.street.atms.push(a);
             }
@@ -82,7 +82,7 @@ impl Game {
     /// Throw `n` sacks of money into the air from `at`, roughly toward `to`.
     pub(super) fn spill(&mut self, at: Vec3, to: Vec2, n: usize) {
         for _ in 0..n {
-            let v = Vec2::from_yaw(to.y.atan2(to.x) + rand_range(-0.9, 0.9)) * rand_range(2.0, 5.5);
+            let v = Vec2::from_yaw(to.y.datan2(to.x) + rand_range(-0.9, 0.9)) * rand_range(2.0, 5.5);
             self.street.spills.push(Spill { pos: at, vel: Vec3::from_xz(v, rand_range(4.0, 7.5)) });
         }
         self.play(Sfx::Cash, 0.9);
@@ -387,7 +387,7 @@ impl Game {
             let s = &self.street.stands[i];
             // Step back, facing the faces, but stay clear of the truck's lane.
             self.player.pos = s.pos + s.front * 5.0;
-            self.player.yaw = (-s.front.y).atan2(-s.front.x);
+            self.player.yaw = (-s.front.y).datan2(-s.front.x);
             self.player.pitch = 0.2;
             self.player.vel = Vec2::ZERO;
             self.say("PIE TIME! Click to throw. Lead the faces a little!", 3.0);

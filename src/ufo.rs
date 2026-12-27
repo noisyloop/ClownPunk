@@ -16,7 +16,7 @@
 //!   you out of the way even while you push straight at a saucer, and if two
 //!   saucers still end up too close they are pushed apart (a "bump").
 use crate::collision::Obb;
-use crate::math::{approach, Color, Vec2, Vec3};
+use crate::math::{DetMath, approach, Color, Vec2, Vec3};
 use crate::platform::{rand_range, Input};
 use crate::world::{self, World};
 
@@ -344,7 +344,7 @@ impl Ufo {
             separate(self, others);
             self.pos.x = self.pos.x.max(world::LOT_MIN_X + 3.0);
         }
-        self.yaw += (self.vel.x.hypot(self.vel.z) * 0.08 + 0.3) * dt;
+        self.yaw += (self.vel.x.dhypot(self.vel.z) * 0.08 + 0.3) * dt;
         self.bank = approach(self.bank, (self.vel.z * 0.03).clamp(-0.4, 0.4), dt);
         self.tilt = approach(self.tilt, (self.vel.x * 0.03).clamp(-0.4, 0.4), dt);
     }

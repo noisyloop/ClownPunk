@@ -494,7 +494,7 @@ impl Game {
             self.tag_cop(&boxes);
         }
         if (input.shoot || input.fire_held) && self.drone.shoot_cd <= 0.0 {
-            self.drone.shoot_cd = DRONE_GUN_COOLDOWN * (1.0 - DRONE_GUN_PER_LEVEL).powi(self.level(Upgrade::Gun) as i32);
+            self.drone.shoot_cd = (0..self.level(Upgrade::Gun)).fold(DRONE_GUN_COOLDOWN, |cd, _| cd * (1.0 - DRONE_GUN_PER_LEVEL));
             self.drone.battery = (self.drone.battery - DRONE_GUN_COST).max(0.0);
             let dir = Player::look_dir(self.drone.yaw, self.drone.pitch);
             self.play(Sfx::Cannon, 0.4);

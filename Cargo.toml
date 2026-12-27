@@ -5,6 +5,8 @@ edition = "2021"
 
 [dependencies]
 macroquad = { version = "0.4", features = ["audio"] }
+# Sine, cosine and so on that give the same answer on every computer (for replays).
+libm = "0.2"
 
 [profile.release]
 opt-level = 3

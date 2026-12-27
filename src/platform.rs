@@ -266,15 +266,7 @@ pub fn toggle_music() {
 
 // ---------------------------------------------------------------- random ---
 
-pub fn seed_rng() {
-    mq::rand::srand((mq::miniquad::date::now() * 1000.0) as u64);
-}
-pub fn rand_range(lo: f32, hi: f32) -> f32 {
-    mq::rand::gen_range(lo, hi)
-}
-pub fn rand_chance(p: f32) -> bool {
-    rand_range(0.0, 1.0) < p
-}
+pub use crate::rng::{rand_chance, rand_range};
 
 // ---------------------------------------------------------------- camera ---
 

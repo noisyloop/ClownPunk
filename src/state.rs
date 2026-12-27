@@ -18,6 +18,8 @@
 //!   zombie AI -> zombie/player/car contact -> win/lose checks.
 mod crime;
 mod pursuit;
+#[cfg(test)]
+pub mod record;
 mod sights;
 mod street;
 use crate::activity::{Activity, Ctx, Event};
@@ -28,7 +30,7 @@ use crate::config;
 use crate::cops::Cop;
 use crate::drone::Drone;
 use crate::heist::{Bag, Job, Tally, Wanted};
-use crate::math::{angle_diff, approach, Color, Vec2, Vec3};
+use crate::math::{DetMath, angle_diff, approach, Color, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range, Input};
 use crate::people::Person;
 use crate::player::{self, Player};
@@ -250,6 +252,11 @@ pub struct Game {
     /// A short freeze on big hits.
     hitstop: f32,
     pub best_combo: u32,
+    /// Where this run's world and luck come from.
+    pub seed: u64,
+    /// Seconds of play. Unlike `anim_time` it stands still in menus and pauses, so how
+    /// long you looked at the title screen can't change the run.
+    clock: f32,
     pub save: Save,
     /// `save` changed: the main loop should write it to disk.
     pub save_dirty: bool,
@@ -330,8 +337,10 @@ pub struct Game {
 }
 
 impl Game {
-    /// Fresh random run (new lot layout, new car colours, new zombies).
-    pub fn new() -> Game {
+    /// A new run (new lot layout, new car colours, new zombies). Everything random
+    /// in it follows from `seed`.
+    pub fn new(seed: u64, save: Save) -> Game {
+        crate::rng::seed(seed);
         let world = World::generate();
         let door_count = world.doors.len();
         let mut g = Game {
@@ -363,7 +372,9 @@ impl Game {
             hit_kill: false,
             hitstop: 0.0,
             best_combo: 0,
-            save: Save::default(),
+            seed,
+            clock: 0.0,
+            save,
             save_dirty: false,
             new_best: false,
             run_saved: false,
@@ -428,6 +439,12 @@ impl Game {
         g.spawn_heist();
         g.spawn_people();
         g
+    }
+
+    /// A game with a throwaway seed and an empty save, for tests and screenshots.
+    pub fn fresh() -> Game {
+        let seed = (rand_range(0.0, 1e6) as u64) << 20 | rand_range(0.0, 1e6) as u64;
+        Game::new(seed, Save::default())
     }
 
     /// Does the platform layer need the mouse locked right now?
@@ -546,8 +563,8 @@ impl Game {
     /// A fresh world, keeping what's saved.
     fn renew(&mut self) {
         let (save, dirty, job) = (self.save, self.save_dirty, self.job);
-        *self = Game::new();
-        (self.save, self.save_dirty) = (save, dirty);
+        *self = Game::new(crate::rng::fresh_seed(), save);
+        self.save_dirty = dirty;
         while self.job == job {
             self.job = Game::random_job(); // never the same one twice running
         }
@@ -555,6 +572,9 @@ impl Game {
 
     fn start_run(&mut self) {
         self.mode = Mode::Playing;
+        // From here on nothing may depend on what happened in the menus.
+        crate::rng::seed(!self.seed);
+        self.clock = 0.0;
         self.run_time = 0.0;
         self.apply_upgrades();
         self.apply_difficulty();
@@ -668,6 +688,7 @@ impl Game {
             self.mode = Mode::Paused;
             return;
         }
+        self.clock += dt;
         self.hit_marker = (self.hit_marker - dt).max(0.0);
         self.shield_flash = (self.shield_flash - dt).max(0.0);
         self.zone_fade = (self.zone_fade - dt * 2.5).max(0.0);
@@ -1076,7 +1097,7 @@ impl Game {
         self.street.decoys.retain(|p| p.pos.x < interior::INSIDE_X);
         let d = &self.world.doors[di];
         let mut pos = d.pos + d.front * 2.4;
-        let yaw = d.front.y.atan2(d.front.x);
+        let yaw = d.front.y.datan2(d.front.x);
         let obstacles = self.obstacles(None);
         crate::collision::resolve_circle(&mut pos, player::RADIUS, &obstacles);
         self.player.pos = pos;
@@ -1218,7 +1239,7 @@ impl Game {
             let c = self.ufo.centre();
             let origin = c + Vec3::new(0.0, 0.2, 0.0);
             // Twin cannons: alternate left / right of the cockpit.
-            let side = if (self.anim_time * 6.0) as i32 % 2 == 0 { 1.0 } else { -1.0 };
+            let side = if (self.clock * 6.0) as i32 % 2 == 0 { 1.0 } else { -1.0 };
             let muzzle = c + Vec3::from_xz(self.ufo.right() * (0.9 * side), -0.3) + dir * 2.2;
             match self.weapon {
                 Weapon::Cannons => {
@@ -1419,7 +1440,7 @@ impl Game {
             let dir = (aim - from).norm();
             let spread: &[f32] = if kind == Kind::Heavy { &[-0.13, 0.0, 0.13] } else { &[0.0] };
             for a in spread {
-                let (s, c) = a.sin_cos();
+                let (s, c) = a.dsin_cos();
                 let dv = Vec3::new(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c);
                 let dmg = if kind == Kind::Heavy { 0.3 } else { 0.2 };
                 self.bolts.push(Bolt { pos: from + dv * 3.0, vel: dv * BOLT_SPEED, ttl: 4.0, dmg });
@@ -1541,7 +1562,7 @@ impl Game {
         for _ in 0..12 {
             let a = rand_range(0.0, std::f32::consts::TAU);
             let r = rand_range(RAIDER_SPAWN_MIN, RAIDER_SPAWN_MAX);
-            let pos = anchor + Vec2::new(a.cos() * r, a.sin() * r);
+            let pos = anchor + Vec2::new(a.dcos() * r, a.dsin() * r);
             let y = (self.ufo.y + rand_range(-25.0, 25.0)).clamp(8.0, ufo::MAX_ALT - 6.0);
             let r = rand_range(0.0, 1.0);
             let (kind, color) = if self.sky_kills >= 12 && r < 0.15 {
@@ -1773,7 +1794,7 @@ impl Game {
                     let a = &mut self.allies[i];
                     a.seat = Some(k);
                     a.pos = c.pos + c.forward() * along + c.right() * right;
-                    a.y = c.y + up + along * c.pitch.sin();
+                    a.y = c.y + up + along * c.pitch.dsin();
                     a.vel = Vec2::ZERO;
                     if a.aim_t <= 0.0 {
                         a.yaw = c.yaw;
@@ -1826,7 +1847,7 @@ impl Game {
                 continue;
             }
             a.aim_t = 0.3;
-            a.yaw = (to.z - from.z).atan2(to.x - from.x);
+            a.yaw = (to.z - from.z).datan2(to.x - from.x);
             let hit = rand_chance(0.8);
             let end = if hit { to } else { to + Vec3::new(rand_range(-1.5, 1.5), 0.0, rand_range(-1.5, 1.5)) };
             self.tracers.push(Tracer { from, to: end, ttl: 0.12, ally: true });
@@ -1948,10 +1969,10 @@ impl Game {
                 // Slow orbit around the lot behind the title text.
                 let t = self.anim_time * 0.15;
                 let c = Vec2::new(-12.0, 0.0);
-                let pos = Vec3::new(c.x + t.cos() * 42.0, 14.0, c.y + t.sin() * 42.0);
+                let pos = Vec3::new(c.x + t.dcos() * 42.0, 14.0, c.y + t.dsin() * 42.0);
                 let d = Vec3::new(c.x - pos.x, -pos.y, c.y - pos.z);
                 let flat = (d.x * d.x + d.z * d.z).sqrt();
-                CamView { pos, yaw: d.z.atan2(d.x), pitch: d.y.atan2(flat), roll: 0.0, fov: 60.0 }
+                CamView { pos, yaw: d.z.datan2(d.x), pitch: d.y.datan2(flat), roll: 0.0, fov: 60.0 }
             }
             _ if self.drone.active => {
                 let d = &self.drone;
@@ -1961,8 +1982,8 @@ impl Game {
                 let u = &self.ufo;
                 let mut pos = Vec3::from_xz(u.pos, u.y + 0.9);
                 let s = self.shake * 0.1;
-                pos.x += (self.anim_time * 61.0).sin() * s;
-                pos.y += (self.anim_time * 73.0).cos() * s;
+                pos.x += (self.clock * 61.0).dsin() * s;
+                pos.y += (self.clock * 73.0).dcos() * s;
                 let speed_t = (u.speed() / ufo::BOOST_SPEED).min(1.0);
                 CamView { pos, yaw: u.yaw, pitch: u.pitch, roll: u.bank * 0.35, fov: 74.0 + 22.0 * speed_t }
             }
@@ -1970,7 +1991,7 @@ impl Game {
                 None => {
                     let p = &self.player;
                     let mut pos = p.eye();
-                    pos.y += (p.bob * 2.0).sin() * 0.025 * (p.speed() / 10.0).min(1.0);
+                    pos.y += (p.bob * 2.0).dsin() * 0.025 * (p.speed() / 10.0).min(1.0);
                     CamView { pos, yaw: p.yaw, pitch: p.pitch, roll: p.lean, fov: FOV_FOOT + p.speed() * 0.5 }
                 }
                 Some(ci) => {
@@ -1978,11 +1999,11 @@ impl Game {
                     let seat = c.pos - c.forward() * 0.35 - c.right() * 0.45;
                     let mut pos = Vec3::from_xz(seat, 1.38 + c.y);
                     let s = self.shake * 0.12;
-                    pos.x += (self.anim_time * 61.0).sin() * s;
-                    pos.y += (self.anim_time * 73.0).cos() * s;
+                    pos.x += (self.clock * 61.0).dsin() * s;
+                    pos.y += (self.clock * 73.0).dcos() * s;
                     let speed_t = (c.speed.abs() / car::TURBO_SPEED).min(1.0);
                     // The cab tips with the car (nose up on a ramp), less so when looking sideways.
-                    let tip = c.pitch * self.cab_yaw.cos();
+                    let tip = c.pitch * self.cab_yaw.dcos();
                     CamView { pos, yaw: c.yaw + self.cab_yaw, pitch: self.cab_pitch + tip, roll: -c.steer * 0.02 * speed_t, fov: 70.0 + 28.0 * speed_t }
                 }
             },
@@ -2002,7 +2023,7 @@ mod tests {
 
     /// A game already in `Playing`, with an empty arena so tests are deterministic.
     fn arena() -> Game {
-        let mut g = Game::new();
+        let mut g = Game::fresh();
         g.mode = Mode::Playing;
         g.world.statics.clear();
         g.cars.clear();
@@ -2028,7 +2049,7 @@ mod tests {
     #[test]
     fn spawns_expected_counts() {
         for _ in 0..20 {
-            let g = Game::new();
+            let g = Game::fresh();
             assert!((4..=5).contains(&g.cars.len()), "cars: {}", g.cars.len());
             let lot = g.zombies.iter().filter(|z| z.aggro > 100.0).count();
             assert!((6..=8).contains(&lot), "lot zombies: {lot}");
@@ -2066,7 +2087,7 @@ mod tests {
     #[test]
     fn strip_is_full_of_zombies() {
         for _ in 0..5 {
-            let g = Game::new();
+            let g = Game::fresh();
             let strip = g.zombies.iter().filter(|z| z.pos.x > world::STRIP_START).count();
             assert!(strip >= 40, "strip zombies: {strip}");
             // Spread along the whole road, not bunched at the start.
@@ -2214,7 +2235,7 @@ mod tests {
     /// Autopilot: steer toward a point 14 m ahead on the road's centre line.
     fn autopilot(car: &Car, turbo: bool) -> Input {
         let ahead = world::road_point(car.pos.x + 14.0, 0.0);
-        let want = (ahead.y - car.pos.y).atan2(ahead.x - car.pos.x);
+        let want = (ahead.y - car.pos.y).datan2(ahead.x - car.pos.x);
         let d = angle_diff(want, car.yaw);
         Input { forward: true, turbo, right: d > 0.04, left: d < -0.04, ..Default::default() }
     }
@@ -2241,7 +2262,7 @@ mod tests {
     }
 
     fn g_ramps() -> Vec<world::Ramp> {
-        Game::new().world.ramps.clone()
+        Game::fresh().world.ramps.clone()
     }
 
     #[test]
@@ -2456,7 +2477,7 @@ mod tests {
     #[test]
     fn nothing_sits_in_a_ramp_landing_zone() {
         for _ in 0..5 {
-            let g = Game::new();
+            let g = Game::fresh();
             for z in &g.zombies {
                 assert!(!(world::in_clear_zone(z.pos.x - 4.0) && world::in_clear_zone(z.pos.x + 4.0)) || z.pos.x < world::STRIP_START, "zombie in landing zone at {}", z.pos.x);
             }
@@ -2492,7 +2513,7 @@ mod tests {
     #[test]
     fn parked_ufo_is_in_the_lot_and_clear_of_cars() {
         for _ in 0..30 {
-            let g = Game::new();
+            let g = Game::fresh();
             assert!(!g.flying);
             assert!(g.cars.iter().all(|c| c.pos.dist(g.ufo.pos) > 8.0));
             assert!(g.saucers.len() > 15, "saucers: {}", g.saucers.len());
@@ -2875,7 +2896,7 @@ mod tests {
 
     #[test]
     fn the_strip_has_a_door_for_every_activity() {
-        let g = Game::new();
+        let g = Game::fresh();
         let doors = &g.world.doors;
         assert_eq!(doors.len(), interior::Theme::ALL.len(), "one door per activity");
         for d in doors {
@@ -2997,8 +3018,8 @@ mod tests {
             let crate::activity::St::Gallery { targets, .. } = &a.st else { panic!() };
             if let Some(tg) = targets.iter().find(|t| t.zombie && t.hit.is_none() && t.z.abs() < 8.0) {
                 let d = crate::activity::target_pos(tg) - g.player.eye();
-                g.player.yaw = d.z.atan2(d.x);
-                g.player.pitch = (d.y / Vec2::new(d.x, d.z).len()).atan();
+                g.player.yaw = d.z.datan2(d.x);
+                g.player.pitch = (d.y / Vec2::new(d.x, d.z).len()).datan();
                 g.player.shoot_cd = 0.0;
                 g.player.sway_t = 0.0;
                 g.player.vel = Vec2::ZERO;
@@ -3117,7 +3138,7 @@ mod tests {
 
     #[test]
     fn upgrades_bought_in_the_shop_work_in_the_next_run() {
-        let mut g = Game::new();
+        let mut g = Game::fresh();
         g.save = Save { money: 5000, ..Default::default() };
         tick(&mut g, &Input { shop: true, ..Default::default() });
         for k in 1..=7 {
@@ -3186,7 +3207,7 @@ mod tests {
     #[test]
     fn three_stars_put_up_a_roadblock_with_a_gap_a_car_fits_through() {
         for _ in 0..20 {
-            let mut g = Game::new();
+            let mut g = Game::fresh();
             g.mode = Mode::Playing;
             g.player.pos = world::road_point(430.0, 0.0);
             g.raise_wanted(3);
@@ -3212,8 +3233,8 @@ mod tests {
         let body = g.player.pos;
         g.drone.pos = Vec3::from_xz(body, 8.0);
         let d = Vec3::from_xz(far, 1.2) - g.drone.pos;
-        g.drone.pitch = (d.y / d.xz().len()).atan();
-        g.drone.yaw = d.z.atan2(d.x);
+        g.drone.pitch = (d.y / d.xz().len()).datan();
+        g.drone.yaw = d.z.datan2(d.x);
         tick(&mut g, &Input { laser: true, ..Default::default() });
         assert!(g.cops[0].tagged > 0.0);
         tick(&mut g, &Input { interact: true, ..Default::default() });
@@ -3267,7 +3288,7 @@ mod tests {
 
     #[test]
     fn money_sacks_go_in_the_bag_on_foot_or_by_car_until_it_is_full() {
-        let g = Game::new();
+        let g = Game::fresh();
         assert!(g.sacks.iter().filter(|s| s.x < world::STRIP_START).count() >= 3, "some right at the start");
         assert!(g.sacks.iter().all(|s| g.world.statics.iter().all(|o| o.push_out(*s, 0.5).is_none())));
         let mut g = arena();
@@ -3294,7 +3315,7 @@ mod tests {
 
     /// A run on a freshly generated street, with you at `x` on the road.
     fn on_the_strip(x: f32) -> Game {
-        let mut g = Game::new();
+        let mut g = Game::fresh();
         g.mode = Mode::Playing;
         g.zombies.clear();
         g.allies.clear();
@@ -3308,14 +3329,14 @@ mod tests {
     }
     fn face(g: &mut Game, at: Vec3) {
         let d = (at - g.player.eye()).norm();
-        g.player.yaw = d.z.atan2(d.x);
-        g.player.pitch = d.y.asin();
+        g.player.yaw = d.z.datan2(d.x);
+        g.player.pitch = d.y.datan2(d.xz().len());
     }
 
     #[test]
     fn the_street_is_laid_out_with_room_to_reach_everything() {
         for _ in 0..20 {
-            let g = Game::new();
+            let g = Game::fresh();
             assert!((5..=9).contains(&g.street.atms.len()), "{} cash machines", g.street.atms.len());
             assert_eq!((g.street.stands.len(), g.street.rings.len(), g.street.races.len()), (3, 5, 3));
             for d in &g.world.doors {
@@ -3415,7 +3436,7 @@ mod tests {
     fn a_fast_car_flies_through_the_ring_after_every_ramp() {
         for ri in 0..5 {
             let mut g = arena();
-            g.street.rings = Game::new().street.rings;
+            g.street.rings = Game::fresh().street.rings;
             let r = g.world.ramps[ri];
             g.cars.push(Car::new(Vec2::new(r.x0 - 50.0, 0.0), 0.0, Color::rgb(1.0, 0.0, 0.0)));
             g.drive = Some(0);
@@ -3432,7 +3453,7 @@ mod tests {
     fn a_drone_race_can_be_won_and_lost() {
         for ri in 0..3 {
             let mut g = arena();
-            g.street.races = Game::new().street.races;
+            g.street.races = Game::fresh().street.races;
             let first = g.street.races[ri].gates[0];
             g.player.pos = first.xz();
             tick(&mut g, &Input { drone: true, ..Default::default() });
@@ -3443,14 +3464,14 @@ mod tests {
                 assert!(n < 30 * 60, "race {ri} can't be won in time");
                 let gate = g.street.races[ri].gates[g.street.races[ri].next];
                 let d = gate - g.drone.pos;
-                g.drone.yaw = d.z.atan2(d.x);
+                g.drone.yaw = d.z.datan2(d.x);
                 tick(&mut g, &Input { forward: true, jump: d.y > 1.0, ..Default::default() });
                 g.drone.pos.y += (d.y * 0.05).clamp(-0.1, 0.1); // the test pilot's thumb on the lift
             }
             assert_eq!((g.bag.cash, g.tally.races), (config::RACE_CASH, 1));
         }
         let mut g = arena();
-        g.street.races = Game::new().street.races;
+        g.street.races = Game::fresh().street.races;
         let first = g.street.races[1].gates[0];
         g.player.pos = first.xz();
         tick(&mut g, &Input { drone: true, ..Default::default() });
@@ -3541,7 +3562,7 @@ mod tests {
 
     #[test]
     fn slot_machines_take_your_loot_and_sometimes_give_it_back() {
-        let mut g = Game::new();
+        let mut g = Game::fresh();
         g.mode = Mode::Playing;
         let di = g.world.doors.iter().position(|d| d.theme == interior::Theme::Casino).unwrap();
         g.enter_building(di);
@@ -3564,11 +3585,11 @@ mod tests {
     fn jobs_and_difficulty_change_the_payout() {
         use crate::heist::Difficulty;
         for (key, d, pay) in [(1, Difficulty::Easy, 800), (2, Difficulty::Normal, 1000), (3, Difficulty::Hard, 1500)] {
-            let mut g = Game::new();
+            let mut g = Game::fresh();
             tick(&mut g, &Input { weapon: key, ..Default::default() });
             assert_eq!(g.save.difficulty, d);
             for done in [false, true] {
-                let mut g2 = Game::new();
+                let mut g2 = Game::fresh();
                 g2.save = g.save;
                 g2.mode = Mode::Won;
                 g2.job = Job::Truck;
@@ -3587,7 +3608,7 @@ mod tests {
         let horde = |d: Difficulty| {
             let (mut count, mut speed) = (0, 0.0);
             for _ in 0..6 {
-                let mut g = Game::new();
+                let mut g = Game::fresh();
                 g.save.difficulty = d;
                 g.start_run();
                 count += g.zombies.len();
@@ -3640,7 +3661,7 @@ mod tests {
                 let c = &g.cars[0];
                 // A plain driver: follow the road, no turbo.
                 let aim = world::road_point(c.pos.x + 12.0, 0.0) - c.pos;
-                let d = angle_diff(aim.y.atan2(aim.x), c.yaw);
+                let d = angle_diff(aim.y.datan2(aim.x), c.yaw);
                 tick(&mut g, &Input { forward: true, right: d > 0.03, left: d < -0.03, ..Default::default() });
                 if g.mode != Mode::Playing {
                     break;
@@ -3770,7 +3791,7 @@ mod tests {
 
     #[test]
     fn people_fill_the_street_and_mostly_keep_quiet_when_hurt() {
-        let g = Game::new();
+        let g = Game::fresh();
         assert!(g.people.len() > 60);
         for p in &g.people {
             assert!(g.world.statics.iter().all(|o| o.push_out(p.pos, 0.2).is_none()), "stuck at {:?}", p.pos);

@@ -8,6 +8,46 @@
 //!     "right" is (-sin yaw, cos yaw). Increasing yaw turns to the right.
 use std::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
 
+/// Curves and angles that come out the same, to the last bit, on every computer.
+///
+/// `f32::sin` and friends ask the system's maths library, and those disagree now
+/// and then in the last digit, between versions and even between processors. One
+/// such digit changes a whole run a minute later. These are plain Rust (the `libm`
+/// crate) and travel with the game. `+ - * /` and `sqrt` are exact everywhere.
+pub trait DetMath {
+    fn dsin(self) -> f32;
+    fn dcos(self) -> f32;
+    fn dsin_cos(self) -> (f32, f32);
+    fn datan(self) -> f32;
+    fn datan2(self, x: f32) -> f32;
+    fn dexp(self) -> f32;
+    fn dhypot(self, o: f32) -> f32;
+}
+
+impl DetMath for f32 {
+    fn dsin(self) -> f32 {
+        libm::sinf(self)
+    }
+    fn dcos(self) -> f32 {
+        libm::cosf(self)
+    }
+    fn dsin_cos(self) -> (f32, f32) {
+        (libm::sinf(self), libm::cosf(self))
+    }
+    fn datan(self) -> f32 {
+        libm::atanf(self)
+    }
+    fn datan2(self, x: f32) -> f32 {
+        libm::atan2f(self, x)
+    }
+    fn dexp(self) -> f32 {
+        libm::expf(self)
+    }
+    fn dhypot(self, o: f32) -> f32 {
+        (self * self + o * o).sqrt()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Vec2 {
     pub x: f32,
@@ -21,7 +61,7 @@ impl Vec2 {
     }
     /// Unit vector for a heading angle.
     pub fn from_yaw(yaw: f32) -> Self {
-        Vec2::new(yaw.cos(), yaw.sin())
+        Vec2::new(yaw.dcos(), yaw.dsin())
     }
     /// The vector 90 degrees clockwise (to the "right" of a forward vector).
     pub fn right_of(self) -> Self {
@@ -177,15 +217,15 @@ impl Mat3 {
         Mat3 { x: self.mul_vec(o.x), y: self.mul_vec(o.y), z: self.mul_vec(o.z) }
     }
     pub fn rot_x(a: f32) -> Mat3 {
-        let (s, c) = a.sin_cos();
+        let (s, c) = a.dsin_cos();
         Mat3 { x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, c, s), z: Vec3::new(0.0, -s, c) }
     }
     pub fn rot_y(a: f32) -> Mat3 {
-        let (s, c) = a.sin_cos();
+        let (s, c) = a.dsin_cos();
         Mat3 { x: Vec3::new(c, 0.0, -s), y: Vec3::new(0.0, 1.0, 0.0), z: Vec3::new(s, 0.0, c) }
     }
     pub fn rot_z(a: f32) -> Mat3 {
-        let (s, c) = a.sin_cos();
+        let (s, c) = a.dsin_cos();
         Mat3 { x: Vec3::new(c, s, 0.0), y: Vec3::new(-s, c, 0.0), z: Vec3::new(0.0, 0.0, 1.0) }
     }
     /// Orientation for something whose local +X faces along heading `yaw`

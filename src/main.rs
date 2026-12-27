@@ -10,21 +10,29 @@ mod car;
 mod collision;
 mod config;
 mod cops;
+#[allow(clippy::disallowed_methods)] // never part of a replay
 mod desktop;
 mod drone;
 mod heist;
+#[allow(clippy::disallowed_methods)] // never part of a replay
 mod icon;
 mod interior;
 mod math;
+#[allow(clippy::disallowed_methods)] // never part of a replay
 mod music;
+#[allow(clippy::disallowed_methods)] // never part of a replay
 mod platform;
 mod people;
 mod player;
 mod pursuit;
+#[allow(clippy::disallowed_methods)] // never part of a replay
 mod render;
+mod rng;
 mod save;
+#[allow(clippy::disallowed_methods)] // never part of a replay
 mod sfx;
 mod sights;
+#[allow(clippy::disallowed_methods)] // never part of a replay
 mod smoke;
 mod state;
 mod street;
@@ -37,16 +45,13 @@ use state::Game;
 const TICK: f32 = 1.0 / 60.0;
 
 async fn app() {
-    platform::seed_rng();
     platform::start_music(&music::wav_bytes()).await;
     platform::load_sfx(&sfx::Sfx::ALL.map(sfx::wav_bytes)).await;
     // Optional headless smoke test (see smoke.rs); None in normal play. It plays with an
     // empty save and never writes one, or its staged runs would count as yours.
     let mut smoke = smoke::Smoke::from_env();
-    let mut game = Game::new();
-    if smoke.is_none() {
-        game.save = save::load();
-    }
+    let save = if smoke.is_none() { save::load() } else { save::Save::default() };
+    let mut game = Game::new(rng::fresh_seed(), save);
     game.hand_out_presents();
     let mut accumulator = 0.0f32;
     let mut input = platform::Input::default();

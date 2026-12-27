@@ -3,7 +3,7 @@
 //! Sphere's inside is a building like the others, see `interior.rs`.)
 use crate::collision::Obb;
 use crate::config::*;
-use crate::math::{Vec2, Vec3};
+use crate::math::{DetMath, Vec2, Vec3};
 use crate::world::SIDE_WALL_Z;
 use std::f32::consts::{FRAC_PI_4, TAU};
 
@@ -27,7 +27,7 @@ pub const BALLOON_R: f32 = 1.0;
 pub fn gondola(turn: f32, i: usize) -> Vec3 {
     let a = turn + i as f32 * TAU / GONDOLAS as f32;
     // Hangs 2.4 m below the rim. Angle 0 is the bottom.
-    Vec3::new(WHEEL_X + a.sin() * WHEEL_R, HUB_Y - a.cos() * WHEEL_R - 2.4, WHEEL_Z)
+    Vec3::new(WHEEL_X + a.dsin() * WHEEL_R, HUB_Y - a.dcos() * WHEEL_R - 2.4, WHEEL_Z)
 }
 
 pub struct Ride {
@@ -77,7 +77,7 @@ fn balloons() -> Vec<Vec3> {
         .map(|k| {
             let a = 0.55 + (TAU - 1.1) * k as f32 / (WHEEL_BALLOONS - 1) as f32;
             let r = WHEEL_R + [2.0, -6.0, 6.0][k % 3];
-            Vec3::new(WHEEL_X + a.sin() * r, (HUB_Y - a.cos() * r).max(8.0), WHEEL_Z - 12.0 - 4.0 * (k % 4) as f32)
+            Vec3::new(WHEEL_X + a.dsin() * r, (HUB_Y - a.dcos() * r).max(8.0), WHEEL_Z - 12.0 - 4.0 * (k % 4) as f32)
         })
         .collect()
 }

@@ -4,7 +4,7 @@
 use crate::car::Car;
 use crate::collision::Obb;
 use crate::config::*;
-use crate::math::{angle_diff, Color, Vec2, Vec3};
+use crate::math::{DetMath, angle_diff, Color, Vec2, Vec3};
 use crate::platform::Input;
 use crate::world::{self, World};
 
@@ -49,7 +49,7 @@ impl Cruiser {
         let ahead = if (at.x - pos.x) >= 0.0 { 1.0 } else { -1.0 };
         let aim = if dist > 26.0 { world::road_point(pos.x + ahead * 16.0, 0.0) } else { at };
         let to = aim - pos;
-        let want = to.y.atan2(to.x);
+        let want = to.y.datan2(to.x);
         let look = (self.car.speed.abs() * 0.9).clamp(7.0, 20.0).min(dist);
         let near: Vec<&Obb> = avoid.iter().filter(|o| (o.center - pos).len() < o.half.len() + look + 2.0).collect();
         let clear = |yaw: f32| {
@@ -143,7 +143,7 @@ impl Chief {
         self.vel = self.vel + (want - self.vel) * (2.0 * dt).min(1.0);
         self.pos = self.pos + self.vel * dt;
         let to = at - self.pos.xz();
-        self.yaw += angle_diff(to.y.atan2(to.x), self.yaw).clamp(-1.8 * dt, 1.8 * dt);
+        self.yaw += angle_diff(to.y.datan2(to.x), self.yaw).clamp(-1.8 * dt, 1.8 * dt);
 
         // The light sweeps after you; a skater on turbo can outrun it.
         let gap = at - self.light;

@@ -15,7 +15,7 @@
 //! ramps and props (lamps, palms, barriers...). Dynamic things live elsewhere.
 use crate::collision::Obb;
 use crate::interior::Theme;
-use crate::math::{Color, Vec2};
+use crate::math::{DetMath, Color, Vec2};
 use crate::platform::{rand_chance, rand_range};
 use crate::sights;
 
@@ -55,11 +55,12 @@ pub fn road_z(x: f32) -> f32 {
     for &(a, b, amp, kind) in &CURVES {
         if x > a && x < b {
             let t = (x - a) / (b - a);
-            let bump = (std::f32::consts::PI * t).sin().powi(2);
+            let bump = (std::f32::consts::PI * t).dsin();
+            let bump = bump * bump;
             return match kind {
                 0 => amp * bump,
-                2 => amp * (3.0 * std::f32::consts::PI * t).sin() * bump,
-                _ => amp * (std::f32::consts::TAU * t).sin() * bump,
+                2 => amp * (3.0 * std::f32::consts::PI * t).dsin() * bump,
+                _ => amp * (std::f32::consts::TAU * t).dsin() * bump,
             };
         }
     }
@@ -68,7 +69,7 @@ pub fn road_z(x: f32) -> f32 {
 
 /// Heading of the road at `x` (0 = straight down +X).
 pub fn road_yaw(x: f32) -> f32 {
-    ((road_z(x + 0.25) - road_z(x - 0.25)) / 0.5).atan()
+    ((road_z(x + 0.25) - road_z(x - 0.25)) / 0.5).datan()
 }
 
 /// The point `off` metres to the right of the road's centre line at `x`.
@@ -79,13 +80,13 @@ pub fn road_point(x: f32, off: f32) -> Vec2 {
 
 /// How tightly the road bends at `x`: 1 / radius, positive when it turns right.
 fn road_bend(x: f32) -> f32 {
-    (road_yaw(x + 1.0) - road_yaw(x - 1.0)) * 0.5 * road_yaw(x).cos()
+    (road_yaw(x + 1.0) - road_yaw(x - 1.0)) * 0.5 * road_yaw(x).dcos()
 }
 
 /// How long a straight piece must be to cover `step` metres of x out to `off` metres
 /// from the centre line, so that pieces laid end to end leave no gaps on the outside of a bend.
 pub fn piece_len(x: f32, step: f32, off: f32) -> f32 {
-    step / road_yaw(x).cos() * (1.0 + off * road_bend(x).abs()) + 0.3
+    step / road_yaw(x).dcos() * (1.0 + off * road_bend(x).abs()) + 0.3
 }
 
 /// Distance from the road's centre line.
@@ -289,7 +290,7 @@ impl World {
                 }
                 let depth = rand_range(18.0, 30.0);
                 let height = rand_range(16.0, 52.0);
-                let step = |x: f32| width * road_yaw(x).cos() / room(x);
+                let step = |x: f32| width * road_yaw(x).dcos() / room(x);
                 let xc = x + step(x + 8.0) * 0.5;
                 let yaw = road_yaw(xc);
                 let n = Vec2::from_yaw(yaw).right_of();
@@ -304,7 +305,7 @@ impl World {
                 }
                 let pos = at(back);
                 // On a bend it may still lean into the gap: try a narrower one, or start further on.
-                let reach = width * 0.5 * yaw.cos().abs() + depth * 0.5 * yaw.sin().abs();
+                let reach = width * 0.5 * yaw.dcos().abs() + depth * 0.5 * yaw.dsin().abs();
                 if pos.x - reach < gap1 && pos.x + reach > gap0 {
                     if pos.x > (gap0 + gap1) * 0.5 {
                         x += 1.0;

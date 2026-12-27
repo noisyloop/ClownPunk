@@ -4,7 +4,7 @@
 //! This file is one cop's brain; `state/crime.rs` spawns them and handles contact.
 use crate::collision::{resolve_circle, steer_clear, Obb};
 use crate::config::*;
-use crate::math::{angle_diff, Vec2, Vec3};
+use crate::math::{DetMath, angle_diff, Vec2, Vec3};
 use crate::platform::rand_range;
 
 pub const RADIUS: f32 = 0.5;
@@ -99,7 +99,7 @@ impl Cop {
             return false;
         }
         let flat = target - self.pos;
-        if dist > VIEW_NEAR && angle_diff(flat.y.atan2(flat.x), self.yaw).abs() > VIEW_HALF {
+        if dist > VIEW_NEAR && angle_diff(flat.y.datan2(flat.x), self.yaw).abs() > VIEW_HALF {
             return false;
         }
         let dir = d.norm();
@@ -195,7 +195,7 @@ impl Cop {
         // Look where they run, or straight at you while they see you.
         let face = if self.sees { to } else { self.vel };
         if face.len_sq() > 0.1 {
-            let turn = angle_diff(face.y.atan2(face.x), self.yaw);
+            let turn = angle_diff(face.y.datan2(face.x), self.yaw);
             self.yaw += turn.clamp(-6.0 * dt, 6.0 * dt);
         }
         self.phase += dt * (1.0 + self.vel.len() * 1.8);

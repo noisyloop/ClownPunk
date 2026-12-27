@@ -1,6 +1,7 @@
 //! Windows only: embed the clown icon in the .exe (what Explorer shows).
 //! The icon is drawn by `src/icon.rs`, the same code the window uses at runtime.
 #[allow(dead_code)]
+#[allow(clippy::disallowed_methods)] // a picture, not part of a replay
 #[path = "src/icon.rs"]
 mod icon;
 

@@ -6,7 +6,7 @@
 //! few ever call the cops (`PEOPLE_TELL`).
 use crate::collision::{ray_sphere, resolve_circle, steer_clear, Obb};
 use crate::config::*;
-use crate::math::{angle_diff, Color, Vec2, Vec3};
+use crate::math::{DetMath, angle_diff, Color, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range};
 use crate::world;
 
@@ -147,7 +147,7 @@ impl Person {
     pub fn watching(pos: Vec2, at: Vec2, secs: f32) -> Person {
         let mut p = Person::new(pos);
         p.lane = if pos.y > 0.0 { 16.0 } else { -16.0 };
-        p.yaw = (at.y - pos.y).atan2(at.x - pos.x);
+        p.yaw = (at.y - pos.y).datan2(at.x - pos.x);
         p.mood = Mood::Idle(secs);
         p
     }
@@ -170,7 +170,7 @@ impl Person {
         self.vel = if push.len() > 9.0 { push.norm() * 9.0 } else { push };
         self.mood = Mood::Down(PEOPLE_DOWN_SECS);
         if push.len_sq() > 1e-4 {
-            self.yaw = (-push.y).atan2(-push.x);
+            self.yaw = (-push.y).datan2(-push.x);
         }
     }
 
@@ -189,7 +189,7 @@ impl Person {
         }
         let way = fwd.right_of() * if across >= 0.0 { 1.0 } else { -1.0 };
         self.vel = way * DIVE_SPEED;
-        self.yaw = way.y.atan2(way.x);
+        self.yaw = way.y.datan2(way.x);
         self.from = at;
         self.mood = Mood::Dive(0.0);
         true
@@ -261,7 +261,7 @@ impl Person {
         if self.up() {
             self.vel += (want - self.vel) * (8.0 * dt).min(1.0);
             if want.len_sq() > 0.1 {
-                self.yaw += angle_diff(want.y.atan2(want.x), self.yaw).clamp(-7.0 * dt, 7.0 * dt);
+                self.yaw += angle_diff(want.y.datan2(want.x), self.yaw).clamp(-7.0 * dt, 7.0 * dt);
             }
         }
         self.pos += self.vel * dt;
@@ -281,7 +281,7 @@ impl Person {
     /// How high off the ground a dive has them.
     pub fn lift(&self) -> f32 {
         match self.mood {
-            Mood::Dive(t) if t < DIVE_SECS => (t / DIVE_SECS * std::f32::consts::PI).sin() * 0.7,
+            Mood::Dive(t) if t < DIVE_SECS => (t / DIVE_SECS * std::f32::consts::PI).dsin() * 0.7,
             _ => 0.0,
         }
     }

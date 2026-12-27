@@ -9,7 +9,7 @@
 //!   box to find the closest point, push the circle out along that direction.
 //! * Rays (bullets) use the classic "slab" test against boxes and a quadratic
 //!   solve against spheres.
-use crate::math::{Vec2, Vec3};
+use crate::math::{DetMath, Vec2, Vec3};
 
 /// Oriented box on the ground plane. `yaw = 0` makes it an axis-aligned box.
 #[derive(Clone, Copy, Debug)]
@@ -33,13 +33,13 @@ impl Obb {
     /// World point -> box-local point (x along box forward, y along box right).
     fn to_local(&self, p: Vec2) -> Vec2 {
         let d = p - self.center;
-        let (s, c) = self.yaw.sin_cos();
+        let (s, c) = self.yaw.dsin_cos();
         Vec2::new(d.x * c + d.y * s, -d.x * s + d.y * c)
     }
 
     /// Box-local direction -> world direction (rotation only).
     fn dir_to_world(&self, l: Vec2) -> Vec2 {
-        let (s, c) = self.yaw.sin_cos();
+        let (s, c) = self.yaw.dsin_cos();
         Vec2::new(l.x * c - l.y * s, l.x * s + l.y * c)
     }
 
@@ -78,7 +78,7 @@ impl Obb {
     /// Distance along a ray to the box surface (slab test), if it hits within `max_t`.
     pub fn ray(&self, origin: Vec3, dir: Vec3, max_t: f32) -> Option<f32> {
         let o = self.to_local(origin.xz());
-        let (s, c) = self.yaw.sin_cos();
+        let (s, c) = self.yaw.dsin_cos();
         let d = Vec2::new(dir.x * c + dir.z * s, -dir.x * s + dir.z * c);
         let mut t_min = 0.0f32;
         let mut t_max = max_t;
@@ -159,7 +159,7 @@ pub fn steer_clear(pos: Vec2, to: Vec2, radius: f32, boxes: &[Obb], side: &mut f
     if clear(dir) {
         return dir;
     }
-    let base = dir.y.atan2(dir.x);
+    let base = dir.y.datan2(dir.x);
     for s in [*side, -*side] {
         for k in 1..=5 {
             let d = Vec2::from_yaw(base + s * k as f32 * 0.35);

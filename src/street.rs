@@ -5,7 +5,7 @@
 //! places them and connects them to you, the cops and the bag.
 use crate::collision::Obb;
 use crate::config::*;
-use crate::math::{angle_diff, approach, Vec2, Vec3};
+use crate::math::{DetMath, angle_diff, approach, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range};
 use crate::world;
 
@@ -79,7 +79,7 @@ impl Truck {
         self.x += self.dir * TRUCK_SPEED * dt;
         self.rolled += TRUCK_SPEED * dt;
         let d = self.pos() - before;
-        self.yaw += angle_diff(d.y.atan2(d.x), self.yaw).clamp(-2.5 * dt, 2.5 * dt);
+        self.yaw += angle_diff(d.y.datan2(d.x), self.yaw).clamp(-2.5 * dt, 2.5 * dt);
     }
 }
 
@@ -93,7 +93,7 @@ pub struct Stand {
 }
 impl Stand {
     pub fn obb(&self) -> Obb {
-        Obb::new(self.pos, Vec2::new(0.8, 2.4), self.front.y.atan2(self.front.x), 1.1)
+        Obb::new(self.pos, Vec2::new(0.8, 2.4), self.front.y.datan2(self.front.x), 1.1)
     }
 }
 

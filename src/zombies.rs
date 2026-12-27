@@ -3,7 +3,7 @@
 //! State machine per zombie:
 //!   Walking --(shot / hit by car)--> Dead   (stays down for good)
 use crate::collision::{ray_sphere, resolve_circle, steer_clear, Obb};
-use crate::math::{Color, Vec2, Vec3};
+use crate::math::{DetMath, Color, Vec2, Vec3};
 use crate::platform::rand_range;
 
 pub const RADIUS: f32 = 0.5;
@@ -82,7 +82,7 @@ impl Zombie {
         self.vel = push;
         // Face the attacker so the zombie falls over backwards, away from them.
         if push.len_sq() > 1e-4 {
-            self.yaw = (-push).y.atan2((-push).x);
+            self.yaw = (-push).y.datan2((-push).x);
         }
     }
 
@@ -108,8 +108,8 @@ impl Zombie {
             self.recoil -= dt; // reeling after a hit: no steering
         } else if dist < self.aggro {
             // Shamble toward the target, weaving a little so they look drunk.
-            let weave = (self.phase * 0.5).sin() * 0.35;
-            let heading = to_target.y.atan2(to_target.x) + weave;
+            let weave = (self.phase * 0.5).dsin() * 0.35;
+            let heading = to_target.y.datan2(to_target.x) + weave;
             let path = Vec2::from_yaw(heading) * dist;
             desired = steer_clear(self.pos, path, RADIUS, obstacles, &mut self.side) * self.speed;
         } else {
@@ -130,7 +130,7 @@ impl Zombie {
             self.wander_dir += 1.7; // turn away from whatever we bumped
         }
         if self.vel.len_sq() > 0.05 {
-            self.yaw = self.vel.y.atan2(self.vel.x);
+            self.yaw = self.vel.y.datan2(self.vel.x);
         }
         self.phase += dt * (2.0 + self.vel.len() * 2.2);
     }
@@ -141,8 +141,8 @@ impl Zombie {
     pub fn hit_spheres(&self) -> [(Vec3, f32); 3] {
         let theta = self.tilt() * std::f32::consts::FRAC_PI_2;
         let f = Vec2::from_yaw(self.yaw);
-        let axis = Vec3::new(-f.x * theta.sin(), theta.cos(), -f.y * theta.sin());
-        let base = Vec3::from_xz(self.pos, 0.2 * theta.sin());
+        let axis = Vec3::new(-f.x * theta.dsin(), theta.dcos(), -f.y * theta.dsin());
+        let base = Vec3::from_xz(self.pos, 0.2 * theta.dsin());
         [(base + axis * 0.5, 0.45), (base + axis * 1.1, 0.5), (base + axis * 1.65, 0.4)]
     }
 

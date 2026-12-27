@@ -13,7 +13,7 @@
 use crate::collision::{self, Obb};
 use crate::heist::Difficulty;
 use crate::interior::{self, Theme, CENTRE};
-use crate::math::{angle_diff, Vec2, Vec3};
+use crate::math::{DetMath, angle_diff, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range};
 use crate::sfx::Sfx;
 
@@ -204,8 +204,8 @@ const GLITCH_SECS: f32 = 7.5;
 
 impl Glitch {
     pub fn pos(&self) -> Vec3 {
-        let flat = Vec2::from_yaw(self.yaw) * (self.up.cos() * (interior::DOME_R - 0.6));
-        Vec3::from_xz(CENTRE + flat, self.up.sin() * (interior::DOME_R - 0.6))
+        let flat = Vec2::from_yaw(self.yaw) * (self.up.dcos() * (interior::DOME_R - 0.6));
+        Vec3::from_xz(CENTRE + flat, self.up.dsin() * (interior::DOME_R - 0.6))
     }
 }
 
@@ -230,7 +230,7 @@ pub struct Guard {
 
 impl Guard {
     fn new(x: f32, z0: f32, z1: f32) -> Guard {
-        Guard { pos: local(x, z0), yaw: (z1 - z0).atan2(0.0), ends: (local(x, z0), local(x, z1)), out: true, alert: 0.0, phase: 0.0 }
+        Guard { pos: local(x, z0), yaw: (z1 - z0).datan2(0.0), ends: (local(x, z0), local(x, z1)), out: true, alert: 0.0, phase: 0.0 }
     }
     fn walk(&mut self, dt: f32) {
         let goal = if self.out { self.ends.1 } else { self.ends.0 };
@@ -239,7 +239,7 @@ impl Guard {
             self.out = !self.out;
         }
         // Turn round on the spot first, then walk.
-        let turn = angle_diff(to.y.atan2(to.x), self.yaw);
+        let turn = angle_diff(to.y.datan2(to.x), self.yaw);
         self.yaw += turn.clamp(-3.0 * dt, 3.0 * dt);
         if turn.abs() < 0.3 {
             self.pos += to.norm() * GUARD_SPEED * dt;
@@ -248,7 +248,7 @@ impl Guard {
     }
     fn sees(&self, p: Vec2, solids: &[Obb]) -> bool {
         let d = p - self.pos;
-        if d.len() > GUARD_RANGE || (d.len() > 1.5 && angle_diff(d.y.atan2(d.x), self.yaw).abs() > GUARD_HALF) {
+        if d.len() > GUARD_RANGE || (d.len() > 1.5 && angle_diff(d.y.datan2(d.x), self.yaw).abs() > GUARD_HALF) {
             return false;
         }
         // Cases are chest high: enough to duck behind.
@@ -625,7 +625,7 @@ impl Activity {
                                 let n = d.norm();
                                 p.down = true;
                                 p.vel = n * (b.vel.len() * 0.55) + b.vel.norm() * 2.5;
-                                p.fall_yaw = p.vel.y.atan2(p.vel.x);
+                                p.fall_yaw = p.vel.y.datan2(p.vel.x);
                                 b.vel = (b.vel - n * 0.9) * 0.94;
                                 clatter = true;
                             }
@@ -654,7 +654,7 @@ impl Activity {
                             let v = pins[i].vel;
                             pins[j].down = true;
                             pins[j].vel = d.norm() * (v.len() * 0.7) + v * 0.2;
-                            pins[j].fall_yaw = pins[j].vel.y.atan2(pins[j].vel.x);
+                            pins[j].fall_yaw = pins[j].vel.y.datan2(pins[j].vel.x);
                             pins[i].vel = v * 0.6;
                         }
                     }
@@ -1329,7 +1329,7 @@ fn update_beam(b: &mut Beam, t: f32) {
         b.on = k < on;
     }
     let g = match b.slide {
-        Some((amp, speed)) => amp * (t * speed).sin(),
+        Some((amp, speed)) => amp * (t * speed).dsin(),
         None => b.gap,
     };
     match b.half {
@@ -1367,7 +1367,7 @@ pub fn target_pos(tg: &Target) -> Vec3 {
 }
 
 pub fn balloon_pos(b: &Balloon) -> Vec3 {
-    Vec3::new(b.pos.x + 0.3 * b.sway.sin(), b.y, b.pos.y + 0.3 * (b.sway * 0.7).cos())
+    Vec3::new(b.pos.x + 0.3 * b.sway.dsin(), b.y, b.pos.y + 0.3 * (b.sway * 0.7).dcos())
 }
 
 #[cfg(test)]
