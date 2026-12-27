@@ -136,18 +136,30 @@ pub fn store(s: &Save) {
     }
 }
 
+/// Where the replay of your best score is kept: next to the save. Each version of the
+/// rules has its own, so an update never overwrites a replay it can't check.
+pub fn replay_path() -> Option<PathBuf> {
+    Some(path()?.with_extension(format!("best.v{}.replay", crate::replay::SIM_VERSION)))
+}
+
 fn store_to(p: &std::path::Path, s: &Save) {
+    write_whole(p, render(s).as_bytes());
+}
+
+/// Write a temporary file and rename it over the old one, so a crash mid-write
+/// never leaves a half-written (and therefore wiped) file behind.
+pub fn write_whole(p: &std::path::Path, bytes: &[u8]) -> bool {
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    // Write a temporary file and rename it over the old one, so a crash mid-write
-    // never leaves a half-written (and therefore wiped) save behind.
     let mut tmp = p.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    if std::fs::write(&tmp, render(s)).is_ok() && std::fs::rename(&tmp, p).is_err() {
+    let done = std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, p).is_ok();
+    if !done {
         let _ = std::fs::remove_file(&tmp);
     }
+    done
 }
 
 #[cfg(test)]

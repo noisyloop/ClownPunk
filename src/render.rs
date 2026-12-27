@@ -2378,7 +2378,7 @@ fn draw_title(g: &Game) {
     }
     shadow_text_c(&format!("B: upgrade shop (${})      Q: quit", g.save.money), cx, sz.y * 0.94, 26.0 * s, Color::rgb(0.8, 0.8, 0.9));
     if g.save.high_score > 0 {
-        shadow_text_c(&format!("BEST SCORE  {}", g.save.high_score), cx, sz.y * 0.485, 28.0 * s, YELLOW);
+        shadow_text_c(&format!("BEST SCORE  {}{}", g.save.high_score, proven(g)), cx, sz.y * 0.462, 28.0 * s, YELLOW);
     }
 }
 
@@ -2476,10 +2476,20 @@ fn draw_shop(g: &Game) {
     shadow_text_c(&format!("1-{}: buy      TAB: next page      ENTER: start a run      ESC: title      Q: quit", rows.len()), cx, sz.y * 0.94, 28.0 * s, YELLOW);
 }
 
+/// What to write after the best score: whether its replay passed (see proof.rs). An older
+/// or edited score just has no label, next to the best score that does.
+fn proven(g: &Game) -> String {
+    match g.verified {
+        Some(v) if v == g.save.high_score => "  (verified)".to_owned(),
+        Some(v) => format!("  (best verified: {v})"),
+        None => String::new(),
+    }
+}
+
 fn draw_summary(g: &Game, y: f32) {
     let s = ui_scale();
     let cx = p::screen_size().x * 0.5;
-    let best = if g.new_best { "NEW HIGH SCORE!".to_owned() } else { format!("Best  {}", g.save.high_score) };
+    let best = if g.new_best { format!("NEW HIGH SCORE!{}", proven(g)) } else { format!("Best  {}{}", g.save.high_score, proven(g)) };
     let col = if g.new_best { neon(0).lerp(YELLOW, pulse(g.anim_time, 6.0, 0.0)) } else { Color::rgb(0.8, 0.8, 0.9) };
     shadow_text_c(&format!("SCORE  {}", g.score), cx, y, 46.0 * s, YELLOW);
     shadow_text_c(&best, cx, y + 38.0 * s, 28.0 * s, col);

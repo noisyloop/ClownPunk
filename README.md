@@ -14,8 +14,9 @@ Bank the money and spend it on upgrades between runs.
 Everything is built from boxes and rounded blobs. The textures (wet asphalt, brick,
 glass, carpet, marble...) are painted in code and the music is synthesised at startup:
 no asset files, no samples. The only
-dependency is [macroquad](https://crates.io/crates/macroquad) (window, input,
-GL drawing, audio, random numbers).
+dependencies are [macroquad](https://crates.io/crates/macroquad) (window, input,
+GL drawing, audio) and [libm](https://crates.io/crates/libm) (sines and cosines that are
+the same on every computer).
 
 ## Screenshots
 
@@ -213,7 +214,8 @@ Press **1**, **2** or **3** on the title or end screen. The choice is remembered
 
 ### Presents
 
-The first time you start this version you get **$500** and some gadgets, and **$100** once a day after that.
+The first time you start this version you get **$500** and some gadgets, and **$100** once a day after that, if you
+finished a run since the last gift.
 
 ### Out on the street
 
@@ -359,6 +361,28 @@ The first time you start this version you get **$500** and some gadgets, and **$
     building pays out once (its door turns green). Press **E** at the green **EXIT** door to go
     back out. Your crew comes with you.
 
+### Verified scores
+
+The game records what you press in every tick, 60 times a second. When you beat your best
+verified score, it plays the recording again in the background. If the same score comes out, it says
+**(verified)** beside your best score. Old scores stay, just without the label.
+
+The recording is in `~/.local/share/clownpunk/save.best.v1.replay`, usually well under 200 KB.
+Anyone can check it, with no window and without touching their own save:
+
+```
+clownpunk --verify save.best.v1.replay
+```
+
+| Answer | Exit code | Meaning |
+|---|---|---|
+| `VERIFIED` | 0 | These inputs really give this score |
+| `MISMATCH` | 1 | They don't: the file or the game was changed |
+| `UNSUPPORTED VERSION` | 2 | Recorded with other rules |
+| `INVALID FILE` | 3 | Damaged, cut off or not a replay |
+
+[THREATS.md](THREATS.md) lists what this stops and what it can't. Try it on `tests/sample.replay`.
+
 ### Collision-avoidance AI
 
 Every saucer predicts its neighbours' closest approach over the next 3.5 seconds from
@@ -372,7 +396,7 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 
 | File | What it does |
 |------|--------------|
-| `src/main.rs` | Entry point and the **fixed-timestep loop** (60 Hz ticks fed by an accumulator). |
+| `src/lib.rs` | The program and its **fixed-timestep loop** (60 Hz ticks fed by an accumulator). `src/main.rs` only calls it. |
 | `src/state.rs` | The **game state machine** (`Mode`) and the per-tick simulation that connects everything: shooting, interactions, zombie contact, win/lose. Also holds the tests. |
 | `src/player.rs` | **Skateboard movement**: heading vs velocity, grip and drift, ollie, mouse look, gun wobble. |
 | `src/car.rs` | Arcade **car driving**, the **turbo** tank, and **ramp jumps** (height, gravity, landing assist). |
@@ -404,6 +428,10 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/interior.rs` | **Building interiors** (fifteen themes): floor plan, furniture, collision boxes. |
 | `src/activity.rs` | The **mini-game behind every door** (dance-off, barista rush, bowling, laser maze...): one small state machine per activity, fed by the game each tick. |
 | `src/sfx.rs` | The **sound effects** (shots, booms, shield, pickups...), synthesised at startup. |
+| `src/replay.rs` | **Replays**: recording, the file format, and `--verify`. |
+| `src/state/record.rs` | The **fingerprint** that shows two runs are the same, and a robot player for the tests. |
+| `src/proof.rs` | Keeps the replay of your best score and checks it in the background. |
+| `src/rng.rs` | The game's own **random numbers**: one seed, one run. |
 | `src/save.rs` | The tiny plain-text **save file** (best score and stats). |
 | `src/music.rs` | The **punk soundtrack**, synthesised in code (distorted power chords, bass, drums) and played on a loop. |
 | `src/icon.rs` | The clown **window / taskbar / .exe icon**, drawn in code. |
@@ -430,7 +458,7 @@ Re-implement the public functions of `platform.rs` and nothing else changes:
   `draw_box` (oriented box, see `Mat`), `draw_aabb`, `draw_blob`, `draw_ball`,
   `draw_panel` (flat rectangle), `draw_fan`, `draw_disc`, `draw_shadow`, `add_light`
 * 2D: `draw_rect`, `draw_circle`, `draw_ring`, `draw_text`, `text_width`
-* misc: `seed_rng`, `rand_range`, `rand_chance`, `save_screenshot`, `env`
+* misc: `save_screenshot`, `env`
 
 ### Graphics
 
@@ -454,6 +482,13 @@ A computer that can't do High uses Low by itself.
 * `PEOPLE...` and `WHEEL...` at the end of `src/config.rs`: how many people, how many call the
   cops, balloons and prizes.
 
+### Changing the rules and replays
+
+Any change to the rules, the numbers or the order of random numbers makes old replays play out
+differently. The test `runs_are_the_same_on_every_computer` then fails. Raise `SIM_VERSION` in
+`src/replay.rs`, write down the test's new numbers, and make a new sample with
+`cargo test --release write_the_sample -- --ignored`.
+
 ### Tuning
 
 Most feel parameters are plain constants at the top of `player.rs`, `car.rs`,
@@ -476,6 +511,15 @@ all five jumps, clown lasers (on foot and in a car), crew following / riding /
 shooting, and recruiting, plus the UFO: boarding / landing, cannons and the pistol hitting saucers, and
 the avoidance AI keeping saucers (and the co-pilot-assisted UFO) from ever touching. Every building
 activity has a test that plays it to a win (and checks the ways to fail).
+
+The replay tests change a recording in every way they can think of (inputs, seed, score, loadout,
+cut-off files, random damage) and check that none of them verifies. To go further, with nightly
+Rust and `cargo install cargo-fuzz`:
+
+```
+cargo +nightly fuzz run verify     # damaged files
+cargo +nightly fuzz run inputs     # well-formed files with wild inputs
+```
 
 Headless screenshot smoke test (Linux, needs `xvfb`):
 

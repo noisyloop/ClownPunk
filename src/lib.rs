@@ -24,6 +24,7 @@ mod music;
 mod platform;
 mod people;
 mod player;
+mod proof;
 mod pursuit;
 #[allow(clippy::disallowed_methods)] // never part of a replay
 mod render;
@@ -54,6 +55,7 @@ async fn app() {
     let save = if smoke.is_none() { save::load() } else { save::Save::default() };
     let mut game = Game::new(rng::fresh_seed(), save);
     game.hand_out_presents();
+    let mut proof = save::replay_path().filter(|_| smoke.is_none()).map(proof::Proof::new);
     let mut accumulator = 0.0f32;
     let mut input = platform::Input::default();
 
@@ -109,10 +111,16 @@ async fn app() {
         if std::mem::take(&mut game.save_dirty) && smoke.is_none() {
             save::store(&game.save);
         }
+        let finished = game.finished.take();
+        if let Some(p) = &mut proof {
+            finished.into_iter().for_each(|r| p.offer(r));
+            game.verified = p.poll();
+        }
         for (s, v) in game.sfx.drain(..) {
             platform::play_sfx(s as usize, v);
         }
         if game.quit {
+            proof.iter_mut().for_each(proof::Proof::close);
             break;
         }
         // The smoke test only needs the full graphics for frames it photographs.
