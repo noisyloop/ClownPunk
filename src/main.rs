@@ -101,7 +101,9 @@ async fn app() {
         if game.quit {
             break;
         }
-        render::draw(&game);
+        // The smoke test only needs the full graphics for frames it photographs.
+        let quick = smoke.as_ref().is_some_and(|sm| !sm.wants_picture());
+        render::draw(&game, quick);
         if let Some(sm) = &mut smoke {
             sm.capture(); // screenshots must be taken before the buffer swap
         }

@@ -32,9 +32,9 @@ const BLUE: Color = Color::rgb(0.15, 0.35, 0.95);
 const WHITE: Color = Color::rgb(0.96, 0.96, 0.98);
 const LIME: Color = Color::rgb(0.55, 0.92, 0.18);
 
-pub fn draw(game: &Game) {
+pub fn draw(game: &Game, quick: bool) {
     let cam = game.camera();
-    p::begin_3d(SKY, cam.pos, cam.yaw, cam.pitch, cam.roll, cam.fov, game.interior.is_some(), game.save.low_graphics == 1);
+    p::begin_3d(SKY, cam.pos, cam.yaw, cam.pitch, cam.roll, cam.fov, game.interior.is_some(), quick || game.save.low_graphics == 1);
     let t = game.anim_time;
 
     draw_sky(cam.pos);
