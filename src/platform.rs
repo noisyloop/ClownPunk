@@ -455,6 +455,32 @@ pub fn draw_aabb(center: Vec3, size: Vec3, color: Color, mat: Mat) {
     draw_box(center, size, &Mat3::IDENTITY, color, mat);
 }
 
+/// A see-through fan of triangles from `centre` to the points of `rim`.
+pub fn draw_fan(centre: Vec3, rim: &[Vec3], inner: Color, outer: Color) {
+    let vert = |v: Vec3, c: Color| mq::models::Vertex::new(v.x, v.y, v.z, 0.0, 0.0, to_mq(c));
+    MESH.with(|m| {
+        let mut m = m.borrow_mut();
+        m.vertices.clear();
+        m.indices.clear();
+        m.vertices.push(vert(centre, inner));
+        m.vertices.extend(rim.iter().map(|r| vert(*r, outer)));
+        for k in 1..rim.len() as u16 {
+            m.indices.extend_from_slice(&[0, k, k + 1]);
+        }
+        mq::models::draw_mesh(&m);
+    });
+}
+
+/// A see-through disc spanned by the half-axes `a` and `b`.
+pub fn draw_disc(centre: Vec3, a: Vec3, b: Vec3, inner: Color, outer: Color) {
+    const N: usize = 24;
+    let rim: [Vec3; N + 1] = std::array::from_fn(|k| {
+        let t = k as f32 * std::f32::consts::TAU / N as f32;
+        centre + a * t.cos() + b * t.sin()
+    });
+    draw_fan(centre, &rim, inner, outer);
+}
+
 /// Flat-coloured sphere (moon, pistol-ball effects).
 pub fn draw_ball(center: Vec3, radius: f32, color: Color) {
     mq::models::draw_sphere(to_mq3(center), radius, None, to_mq(color));

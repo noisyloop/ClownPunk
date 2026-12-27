@@ -114,10 +114,11 @@ pub fn draw(game: &Game) {
             draw_ally(a, t);
         }
     }
-    let cones = game.wanted.stars > 0 || game.drone.active;
     for c in &game.cops {
         if (c.pos.x - cam.pos.x).abs() < 300.0 {
-            draw_cop(c, cones, t);
+            // From the drone, only the cops that matter: close by, tagged or alarmed.
+            let near = c.pos.dist(game.drone.pos.xz()) < 45.0 || c.tagged > 0.0 || c.state != CopState::Patrol;
+            draw_cop(c, if game.drone.active { near } else { game.wanted.stars > 0 }, t);
         }
     }
     street::draw_street(game, cam.pos, t);
@@ -152,7 +153,7 @@ pub fn draw(game: &Game) {
     draw_laser_burst(game);
     if !matches!(game.mode, Mode::Title | Mode::Shop) {
         if game.drone.active {
-            draw_viewmodel_drone(game, &cam, t);
+            draw_viewmodel_drone(game, &cam);
         } else if game.flying {
             draw_viewmodel_ufo(game, &cam);
         } else {
@@ -1317,7 +1318,7 @@ fn draw_police_car(c: &Car, t: f32) {
 }
 
 /// A cop: blue uniform, peaked cap, big moustache. While you're wanted (or
-/// watching from the drone) the edges of what they can see glow on the ground.
+/// watching from the drone) what they can see glows softly on the ground.
 fn draw_cop(c: &Cop, show_cone: bool, t: f32) {
     let theta = c.tilt() * FRAC_PI_2;
     let m = Mat3::from_yaw(c.yaw).mul(&Mat3::rot_z(theta));
@@ -1374,16 +1375,12 @@ fn draw_cop(c: &Cop, show_cone: bool, t: f32) {
     }
 }
 
-/// What someone can see, outlined on the ground.
+/// What someone can see: a soft patch of light on the ground, brightest at their feet.
 fn draw_cone(pos: Vec2, yaw: f32, half: f32, range: f32, col: Color) {
-    let at = |a: f32, r: f32| Vec3::from_xz(pos + Vec2::from_yaw(yaw + a) * r, 0.06);
-    for s in [-1.0f32, 1.0] {
-        beam(at(s * half, 0.8), at(s * half, range), 0.07, col);
-    }
-    for k in 0..8 {
-        let a = |k: i32| half * (k as f32 / 4.0 - 1.0);
-        beam(at(a(k), range), at(a(k + 1), range), 0.07, col.scale(0.7));
-    }
+    const N: usize = 12;
+    let centre = Vec3::from_xz(pos, 0.07);
+    let rim: [Vec3; N + 1] = std::array::from_fn(|k| Vec3::from_xz(pos + Vec2::from_yaw(yaw + half * (k as f32 / N as f32 * 2.0 - 1.0)) * range, 0.07));
+    p::draw_fan(centre, &rim, Color::rgba(col.r, col.g, col.b, 0.42), Color::rgba(col.r, col.g, col.b, 0.10));
 }
 
 /// A gift hanging from a balloon, over the road.
@@ -1424,15 +1421,17 @@ fn draw_body(g: &Game, t: f32) {
 }
 
 /// The drone's own nose and front rotors, plus a gift slung underneath.
-fn draw_viewmodel_drone(g: &Game, cam: &CamView, t: f32) {
+fn draw_viewmodel_drone(g: &Game, cam: &CamView) {
     let b = view_basis(cam);
     let place = |r: f32, u: f32, f: f32| cam.pos + b.z * r + b.y * u + b.x * f;
     p::draw_blob(place(0.0, -0.6, 0.75), Vec3::new(0.12, 0.05, 0.1), &b, RED, Mat::Lit);
     for s in [-1.0f32, 1.0] {
         beam(place(0.0, -0.6, 0.7), place(s * 0.62, -0.36, 0.95), 0.05, Color::rgb(0.25, 0.25, 0.35));
-        let spin = b.mul(&Mat3::rot_y(t * 40.0 * s));
-        p::draw_box(place(s * 0.62, -0.31, 0.95), Vec3::new(0.42, 0.012, 0.035), &spin, WHITE, Mat::Glow);
-        p::draw_box(place(s * 0.62, -0.31, 0.95), Vec3::new(0.035, 0.012, 0.42), &spin, WHITE, Mat::Glow);
+        // Rotors turn far too fast to see: a steady see-through disc. (Drawn as
+        // spinning blades they strobe against the screen's refresh rate.)
+        let hub = place(s * 0.62, -0.31, 0.95);
+        p::draw_blob(hub, Vec3::new(0.035, 0.03, 0.035), &b, WHITE, Mat::Lit);
+        p::draw_disc(hub, b.x * 0.23, b.z * 0.23, Color::rgba(0.75, 0.85, 1.0, 0.10), Color::rgba(0.75, 0.85, 1.0, 0.30));
     }
     if g.drone.carrying.is_some() {
         draw_gift(g.drone.pos + Vec3::new(0.0, -1.5, 0.0) + Vec3::from_xz(Vec2::from_yaw(cam.yaw) * 1.6, 0.0), 0.0);
@@ -2032,13 +2031,18 @@ fn draw_drone_hud(g: &Game) {
     let sz = p::screen_size();
     let d = &g.drone;
     let signal = d.signal(g.player.pos);
-    let step = (g.anim_time * 20.0).floor();
+    // Losing the radio: the edges of the picture close in, steadily (no flicker).
     if signal < 0.4 {
-        let n = ((0.4 - signal) * 110.0) as i32;
-        for i in 0..n {
-            let seed = i as f32 * 1.91 + step * 0.37;
-            p::draw_rect(0.0, hash01(seed) * sz.y, sz.x, 2.0 * s, Color::rgba(0.8, 0.9, 1.0, 0.22));
+        let k = (0.4 - signal) / 0.4;
+        let bands = 12;
+        let h = sz.y * 0.22 * k / bands as f32;
+        for i in 0..bands {
+            let a = 0.75 * k * (1.0 - i as f32 / bands as f32);
+            let y = i as f32 * h;
+            p::draw_rect(0.0, y, sz.x, h, Color::rgba(0.02, 0.0, 0.06, a));
+            p::draw_rect(0.0, sz.y - y - h, sz.x, h, Color::rgba(0.02, 0.0, 0.06, a));
         }
+        shadow_text_c("WEAK SIGNAL - TURN BACK", sz.x * 0.5, sz.y * 0.2, 30.0 * s, RED);
     }
     let (x, y) = (sz.x - 300.0 * s, sz.y - 190.0 * s);
     gauge(x, y, 280.0 * s, 24.0 * s, d.battery / d.battery_max, if d.battery < 10.0 { RED } else { neon(4).scale(0.7) }, &format!("BATTERY  {:.0} s", d.battery), s);

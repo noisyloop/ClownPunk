@@ -148,9 +148,9 @@ impl Difficulty {
 
     pub fn label(self) -> (&'static str, &'static str) {
         match self {
-            Difficulty::Easy => ("EASY", "slower cops, 80% pay"),
-            Difficulty::Normal => ("NORMAL", "full pay"),
-            Difficulty::Hard => ("HARD", "fast, sharp-eyed cops, 150% pay"),
+            Difficulty::Easy => ("EASY", "fewer, slower cops and zombies, relaxed games, 80% pay"),
+            Difficulty::Normal => ("NORMAL", "the real thing, full pay"),
+            Difficulty::Hard => ("HARD", "sharp cops, zombie hordes, brutal games, 150% pay"),
         }
     }
     fn pick(self, easy: f32, hard: f32) -> f32 {
@@ -162,13 +162,13 @@ impl Difficulty {
     }
     /// Multipliers on the numbers in `config.rs`.
     pub fn cop_speed(self) -> f32 {
-        self.pick(0.9, 1.1)
+        self.pick(0.82, 1.1)
     }
     pub fn view(self) -> f32 {
-        self.pick(0.8, 1.2)
+        self.pick(0.72, 1.25)
     }
     pub fn cool(self) -> f32 {
-        self.pick(0.75, 1.3)
+        self.pick(0.65, 1.35)
     }
     pub fn chief_hp(self) -> f32 {
         self.pick(0.7, 1.5)
@@ -176,9 +176,40 @@ impl Difficulty {
     pub fn pay(self) -> f32 {
         self.pick(0.8, 1.5)
     }
-    /// Added to the number of cops and police cars hunting you.
-    pub fn extra(self) -> usize {
-        (self == Difficulty::Hard) as usize
+    /// How many hunt you, given the normal number (cops, police cars). Never
+    /// nobody when there should be somebody.
+    pub fn crowd(self, normal: usize) -> usize {
+        match (self, normal) {
+            (_, 0) => 0,
+            (Difficulty::Easy, n) => (n - 1).max(1),
+            (Difficulty::Normal, n) => n,
+            (Difficulty::Hard, n) => n + 1,
+        }
+    }
+    /// Zombies: walking speed, how far they notice you, and how many there are.
+    pub fn zombie_speed(self) -> f32 {
+        self.pick(0.8, 1.25)
+    }
+    pub fn zombie_aggro(self) -> f32 {
+        self.pick(0.75, 1.3)
+    }
+    pub fn zombie_count(self) -> f32 {
+        self.pick(0.7, 1.4)
+    }
+    /// Mini-games: how fast things move, seconds on the clock, and mistakes allowed.
+    pub fn game_pace(self) -> f32 {
+        self.pick(0.8, 1.2)
+    }
+    pub fn game_time(self) -> f32 {
+        self.pick(1.3, 0.85)
+    }
+    pub fn game_strikes(self, normal: u32) -> u32 {
+        match (self, normal) {
+            (_, 0) => 0, // 0 = mistakes don't count
+            (Difficulty::Easy, n) => n + 2,
+            (Difficulty::Normal, n) => n,
+            (Difficulty::Hard, n) => (n - 1).max(1),
+        }
     }
 }
 

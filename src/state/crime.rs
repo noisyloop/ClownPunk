@@ -328,7 +328,7 @@ impl Game {
         self.cops.retain(|c| !c.extra || c.pos.dist(at) < if stars == 0 { 60.0 } else { 150.0 });
         self.cop_cd -= dt;
         let hunting = self.cops.iter().filter(|c| c.extra).count();
-        let want = COP_COUNT[stars as usize] + if stars > 0 { self.save.difficulty.extra() } else { 0 };
+        let want = self.save.difficulty.crowd(COP_COUNT[stars as usize]);
         if hunting >= want || self.cop_cd > 0.0 || self.wanted.unseen > COOL_SECS * 0.4 {
             return;
         }
