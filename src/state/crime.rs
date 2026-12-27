@@ -82,7 +82,7 @@ impl Game {
         } else if let Some(&u) = key.and_then(|i| Upgrade::ALL.get(i)) {
             let old = self.level(u);
             if heist::buy(&mut self.save, u) {
-                save::store(&self.save);
+                self.save_dirty = true;
                 self.shop_note = format!("Bought {} (level {})!", u.label().0, old + 1);
                 self.play(Sfx::Cash, 0.9);
             } else {
@@ -113,7 +113,7 @@ impl Game {
             (ok, if !ok { "Not enough money. Go rob something!".to_owned() } else if on { format!("{}: looking good!", st.0) } else { "Back to plain.".to_owned() })
         };
         if ok {
-            save::store(&self.save);
+            self.save_dirty = true;
         }
         self.shop_note = note;
         self.play(if ok { Sfx::Cash } else { Sfx::Buzz }, 0.7);
@@ -184,7 +184,7 @@ impl Game {
         if self.mode == Mode::Won {
             self.job_paid = if self.job.done(&self.tally, self.bag.cash) { self.job.label().1 } else { 0 };
             self.banked = (self.bag.cash as f32 * self.save.difficulty.pay()).round() as u32 + self.job_paid;
-            self.save.money = self.save.money.saturating_add(self.banked);
+            self.save.money = self.save.money.saturating_add(self.banked).min(MAX_MONEY);
         } else {
             self.lost = self.bag.cash;
         }

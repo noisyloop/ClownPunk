@@ -132,3 +132,11 @@ pub const WHEEL_BALLOONS: usize = 14;
 pub const BALLOON_CASH: u32 = 30;
 /// For popping every one of them.
 pub const WHEEL_PRIZE: u32 = 300;
+
+// ------------------------------------------------------------ limits ---
+
+/// The highest combo multiplier.
+pub const MAX_COMBO: u32 = 5;
+/// Far beyond any real score or bank balance. A save file asking for more is cut to this.
+pub const MAX_SCORE: u32 = 99_999_999;
+pub const MAX_MONEY: u32 = 99_999_999;

@@ -32,7 +32,7 @@ use crate::math::{angle_diff, approach, Color, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range, Input};
 use crate::people::Person;
 use crate::player::{self, Player};
-use crate::save::{self, Save};
+use crate::save::Save;
 use crate::interior::{self, Interior};
 use crate::pursuit::Pursuit;
 use crate::sfx::Sfx;
@@ -251,6 +251,8 @@ pub struct Game {
     hitstop: f32,
     pub best_combo: u32,
     pub save: Save,
+    /// `save` changed: the main loop should write it to disk.
+    pub save_dirty: bool,
     pub new_best: bool,
     run_saved: bool,
     /// Sound effects queued for the platform layer (deduplicated per frame).
@@ -361,7 +363,8 @@ impl Game {
             hit_kill: false,
             hitstop: 0.0,
             best_combo: 0,
-            save: save::load(),
+            save: Save::default(),
+            save_dirty: false,
             new_best: false,
             run_saved: false,
             sfx: Vec::new(),
@@ -542,9 +545,9 @@ impl Game {
 
     /// A fresh world, keeping what's saved.
     fn renew(&mut self) {
-        let (save, job) = (self.save, self.job);
+        let (save, dirty, job) = (self.save, self.save_dirty, self.job);
         *self = Game::new();
-        self.save = save;
+        (self.save, self.save_dirty) = (save, dirty);
         while self.job == job {
             self.job = Game::random_job(); // never the same one twice running
         }
@@ -612,7 +615,7 @@ impl Game {
         self.anim_time += dt;
         if input.graphics {
             self.save.low_graphics ^= 1;
-            save::store(&self.save);
+            self.save_dirty = true;
             self.play(Sfx::Switch, 0.5);
             self.say(if self.save.low_graphics == 1 { "Graphics: LOW (faster)" } else { "Graphics: HIGH" }, 2.0);
         }
@@ -910,7 +913,7 @@ impl Game {
         self.saucers_down += 1;
         let free = self.saucers[i].free;
         let kind = self.saucers[i].kind;
-        self.combo = if self.combo_timer > 0.0 { (self.combo + 1).min(5) } else { 1 };
+        self.combo = if self.combo_timer > 0.0 { (self.combo + 1).min(config::MAX_COMBO) } else { 1 };
         self.best_combo = self.best_combo.max(self.combo);
         self.combo_timer = COMBO_WINDOW;
         self.hit_marker = 0.35;
@@ -1495,11 +1498,11 @@ impl Game {
         self.run_saved = true;
         self.settle_bag();
         self.new_best = self.score > self.save.high_score;
-        self.save.high_score = self.save.high_score.max(self.score);
+        self.save.high_score = self.save.high_score.max(self.score).min(config::MAX_SCORE);
         self.save.best_combo = self.save.best_combo.max(self.best_combo);
-        self.save.total_saucers += self.saucers_down;
-        self.save.runs += 1;
-        save::store(&self.save);
+        self.save.total_saucers = self.save.total_saucers.saturating_add(self.saucers_down);
+        self.save.runs = self.save.runs.saturating_add(1);
+        self.save_dirty = true;
     }
 
     /// Beyond the map edge there is an endless supply of raider saucers: keep a
@@ -2857,6 +2860,15 @@ mod tests {
         g.score = 10;
         g.finish_run();
         assert_eq!(g.save.runs, 1, "only counted once");
+    }
+
+    #[test]
+    fn lifetime_counters_stop_at_the_top_instead_of_starting_again() {
+        let mut g = arena();
+        g.save = Save { runs: u32::MAX, total_saucers: u32::MAX - 3, ..Default::default() };
+        g.saucers_down = 10;
+        g.finish_run();
+        assert_eq!((g.save.runs, g.save.total_saucers), (u32::MAX, u32::MAX));
     }
 
     // --------------------------------------------------------- buildings ---

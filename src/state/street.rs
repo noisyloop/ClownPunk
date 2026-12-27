@@ -59,7 +59,7 @@ impl Game {
         let first = self.save.starter == 0;
         let cash = heist::presents(&mut self.save, day);
         if cash > 0 {
-            save::store(&self.save);
+            self.save_dirty = true;
             self.present = if first { format!("STARTER PACK: ${cash} and a pocketful of gadgets!") } else { format!("DAILY GIFT: ${cash}. Welcome back!") };
         }
     }
@@ -68,7 +68,7 @@ impl Game {
     pub(super) fn pick_difficulty(&mut self, input: &Input) {
         if let Some(d) = (input.weapon as usize).checked_sub(1).and_then(|i| Difficulty::ALL.get(i)) {
             self.save.difficulty = *d;
-            save::store(&self.save);
+            self.save_dirty = true;
             self.play(Sfx::Switch, 0.5);
         }
     }

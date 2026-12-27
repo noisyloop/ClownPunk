@@ -40,13 +40,16 @@ async fn app() {
     platform::seed_rng();
     platform::start_music(&music::wav_bytes()).await;
     platform::load_sfx(&sfx::Sfx::ALL.map(sfx::wav_bytes)).await;
+    // Optional headless smoke test (see smoke.rs); None in normal play. It plays with an
+    // empty save and never writes one, or its staged runs would count as yours.
+    let mut smoke = smoke::Smoke::from_env();
     let mut game = Game::new();
+    if smoke.is_none() {
+        game.save = save::load();
+    }
     game.hand_out_presents();
     let mut accumulator = 0.0f32;
     let mut input = platform::Input::default();
-
-    // Optional headless smoke test (see smoke.rs); None in normal play.
-    let mut smoke = smoke::Smoke::from_env();
 
     loop {
         // Mouse lock follows the game mode (locked while playing).
@@ -97,6 +100,9 @@ async fn app() {
             accumulator -= TICK;
         }
 
+        if std::mem::take(&mut game.save_dirty) && smoke.is_none() {
+            save::store(&game.save);
+        }
         for (s, v) in game.sfx.drain(..) {
             platform::play_sfx(s as usize, v);
         }

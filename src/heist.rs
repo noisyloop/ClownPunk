@@ -290,7 +290,9 @@ pub fn use_style(save: &mut Save, i: usize) -> bool {
 
 // ----------------------------------------------------------- presents ---
 
-/// Hand out the starter pack (once ever) or the daily gift (once a day).
+/// Hand out the starter pack (once ever) or the daily gift (once a day, if you
+/// finished a run since the last one). Without the internet there is no clock to
+/// trust, so the run is what keeps a moved clock from printing money.
 /// `day` counts days since 1970. Returns the cash given.
 pub fn presents(save: &mut Save, day: u32) -> u32 {
     let cash = if save.starter == 0 {
@@ -299,13 +301,18 @@ pub fn presents(save: &mut Save, day: u32) -> u32 {
             *have = (*have + more).min(GADGET_MAX);
         }
         STARTER_CASH
-    } else if day > save.gift_day {
+    } else if day < save.gift_day {
+        // The clock was wrong before, or is now. Start counting from here.
+        save.gift_day = day;
+        return 0;
+    } else if day > save.gift_day && save.runs > save.gift_runs {
         DAILY_CASH
     } else {
         return 0;
     };
-    save.gift_day = save.gift_day.max(day);
-    save.money = save.money.saturating_add(cash);
+    save.gift_day = day;
+    save.gift_runs = save.runs;
+    save.money = (save.money + cash).min(MAX_MONEY);
     cash
 }
 
@@ -449,8 +456,29 @@ mod tests {
         assert_eq!(presents(&mut s, 100), STARTER_CASH);
         assert_eq!((s.money, s.gadgets), (40 + STARTER_CASH, STARTER_GADGETS));
         assert_eq!(presents(&mut s, 100), 0);
+        assert_eq!(presents(&mut s, 101), 0, "play first");
+        s.runs += 1;
         assert_eq!(presents(&mut s, 101), DAILY_CASH);
-        assert_eq!((presents(&mut s, 101), presents(&mut s, 90)), (0, 0), "turning the clock back pays nothing");
+        s.runs += 1;
+        assert_eq!((presents(&mut s, 101), presents(&mut s, 90), presents(&mut s, 90)), (0, 0, 0), "turning the clock back pays nothing");
+    }
+
+    #[test]
+    fn moving_the_clock_forward_pays_at_most_one_gift_per_finished_run() {
+        let mut s = Save { starter: 1, gift_day: 100, runs: 5, ..Default::default() };
+        for day in 101..1101 {
+            presents(&mut s, day);
+        }
+        assert!(s.money <= DAILY_CASH, "a thousand fake days paid ${}", s.money);
+        s.runs += 1;
+        assert_eq!(presents(&mut s, 1101), DAILY_CASH, "an honest player still gets theirs");
+    }
+
+    #[test]
+    fn a_clock_that_was_wrong_once_does_not_stop_gifts_for_years() {
+        let mut s = Save { starter: 1, gift_day: 30_000, runs: 5, ..Default::default() };
+        assert_eq!(presents(&mut s, 20_000), 0, "nothing on the day the clock is put right");
+        assert_eq!(presents(&mut s, 20_001), DAILY_CASH);
     }
 
     #[test]
