@@ -183,9 +183,6 @@ pub struct Pursuit {
 }
 
 /// How many police cars should be after you.
-pub fn cruisers_wanted(stars: u8, extra: usize) -> usize {
-    match CRUISERS[stars as usize] {
-        0 => 0,
-        n => n + extra,
-    }
+pub fn cruisers_wanted(stars: u8) -> usize {
+    CRUISERS[stars as usize]
 }

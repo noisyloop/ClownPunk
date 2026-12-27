@@ -154,10 +154,11 @@ fn draw_truck(tr: &Truck, t: f32) {
     let shake = if tr.hit_cd > 0.6 { (t * 60.0).sin() * 0.08 } else { 0.0 };
     let base = Vec3::from_xz(tr.pos(), shake);
     let put = |l: Vec3, sz: Vec3, col: Color, mat: Mat| p::draw_box(base + m.mul_vec(l), sz, &m, col, mat);
+    p::draw_shadow(base, tr.yaw, 4.2, 2.2);
     let steel = Color::rgb(0.42, 0.46, 0.5);
     put(Vec3::new(0.0, 0.55, 0.0), Vec3::new(6.0, 0.5, 2.4), Color::rgb(0.1, 0.1, 0.12), Mat::Lit);
-    put(Vec3::new(-0.9, 1.8, 0.0), Vec3::new(4.2, 2.1, 2.5), steel, Mat::Lit);
-    put(Vec3::new(2.1, 1.45, 0.0), Vec3::new(1.8, 1.4, 2.4), steel.scale(0.8), Mat::Lit);
+    put(Vec3::new(-0.9, 1.8, 0.0), Vec3::new(4.2, 2.1, 2.5), steel, Mat::Of(Tex::Paint));
+    put(Vec3::new(2.1, 1.45, 0.0), Vec3::new(1.8, 1.4, 2.4), steel.scale(0.8), Mat::Of(Tex::Paint));
     put(Vec3::new(3.0, 1.7, 0.0), Vec3::new(0.1, 0.5, 2.0), Color::rgb(0.1, 0.2, 0.32), Mat::Lit);
     put(Vec3::new(-0.9, 1.2, 0.0), Vec3::new(4.24, 0.25, 2.54), GOLD, Mat::Glow);
     for z in [-1.28f32, 1.28] {

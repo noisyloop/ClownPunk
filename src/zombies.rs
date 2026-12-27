@@ -60,6 +60,13 @@ impl Zombie {
         }
     }
 
+    /// Fitted to the difficulty.
+    pub fn tuned(mut self, d: crate::heist::Difficulty) -> Zombie {
+        self.speed *= d.zombie_speed();
+        self.aggro *= d.zombie_aggro();
+        self
+    }
+
     /// 0 = standing, 1 = lying flat. Falls over quickly when killed.
     pub fn tilt(&self) -> f32 {
         match self.state {

@@ -23,7 +23,7 @@ impl Game {
             d < 140.0 && (stars >= 2 || d < 60.0)
         });
         self.pursuit.send_cd -= dt;
-        let want = pursuit::cruisers_wanted(stars, self.save.difficulty.extra());
+        let want = self.save.difficulty.crowd(pursuit::cruisers_wanted(stars));
         if self.drive.is_none() || self.pursuit.cruisers.len() >= want || self.pursuit.send_cd > 0.0 || self.wanted.unseen > COOL_SECS * 0.6 {
             return;
         }

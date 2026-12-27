@@ -45,6 +45,11 @@ impl Smoke {
         })
     }
 
+    /// Is this frame about to be saved?
+    pub fn wants_picture(&self) -> bool {
+        self.pending.is_some()
+    }
+
     fn shot(&mut self, name: &str) {
         self.pending = Some(format!("{}_{}.png", self.prefix, name));
     }

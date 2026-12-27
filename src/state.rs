@@ -545,7 +545,30 @@ impl Game {
         self.mode = Mode::Playing;
         self.run_time = 0.0;
         self.apply_upgrades();
+        self.apply_difficulty();
         self.say("Grab the money sacks, rob glowing doors, drive the loot to the arch. Die and you lose it!", 7.0);
+    }
+
+    /// The world is built before you pick a difficulty, so fit its zombies to it here.
+    fn apply_difficulty(&mut self) {
+        let d = self.save.difficulty;
+        let k = d.zombie_count();
+        let mut out = Vec::new();
+        for mut z in self.zombies.drain(..) {
+            if k > 1.0 && rand_chance(k - 1.0) {
+                // A friend right behind it.
+                let mut pos = z.pos + Vec2::from_yaw(rand_range(0.0, std::f32::consts::TAU)) * 1.6;
+                crate::collision::resolve_circle(&mut pos, 0.8, &self.world.statics);
+                if !world::in_clear_zone(pos.x) && pos.dist(PLAYER_START) > 18.0 {
+                    out.push(Zombie::new(pos, z.aggro).tuned(d));
+                }
+            }
+            if k >= 1.0 || rand_chance(k) {
+                z = z.tuned(d);
+                out.push(z);
+            }
+        }
+        self.zombies = out;
     }
 
     // ----------------------------------------------------------- helpers ---
@@ -578,6 +601,12 @@ impl Game {
     /// One fixed simulation tick.
     pub fn update(&mut self, input: &Input, dt: f32) {
         self.anim_time += dt;
+        if input.graphics {
+            self.save.low_graphics ^= 1;
+            save::store(&self.save);
+            self.play(Sfx::Switch, 0.5);
+            self.say(if self.save.low_graphics == 1 { "Graphics: LOW (faster)" } else { "Graphics: HIGH" }, 2.0);
+        }
         match self.mode {
             Mode::Title => {
                 self.pick_difficulty(input);
@@ -986,9 +1015,9 @@ impl Game {
             for _ in 0..theme.zombies() {
                 let mut pos = it.centre + Vec2::new(rand_range(x_min, it.half.x - 4.0), rand_range(-it.half.y + 3.0, it.half.y - 3.0));
                 crate::collision::resolve_circle(&mut pos, 0.8, &self.world.statics[self.base_statics..]);
-                self.zombies.push(Zombie::new(pos, 60.0));
+                self.zombies.push(Zombie::new(pos, 60.0).tuned(self.save.difficulty));
             }
-            let act = Activity::new(theme, &built.solids);
+            let act = Activity::new(theme, &built.solids).tuned(self.save.difficulty);
             self.say(&format!("{}: {}! {}", self.world.doors[di].name, act.title(), act.howto()), 6.0);
             self.activity = Some(act);
         } else {
@@ -1063,7 +1092,7 @@ impl Game {
                 Event::SpawnZombie(p) => {
                     let mut pos = p;
                     crate::collision::resolve_circle(&mut pos, 0.8, &self.world.statics[self.base_statics..]);
-                    self.zombies.push(Zombie::new(pos, 80.0));
+                    self.zombies.push(Zombie::new(pos, 80.0).tuned(self.save.difficulty));
                 }
                 Event::ClearZombies => {
                     for z in self.zombies.iter_mut().filter(|z| z.pos.x > interior::INSIDE_X && z.state == ZState::Walking) {
@@ -3507,6 +3536,25 @@ mod tests {
                 assert_eq!((g2.banked, g2.save.money), (pay + bonus, pay + bonus), "{d:?}");
             }
         }
+    }
+
+    #[test]
+    fn difficulty_changes_the_zombies() {
+        use crate::heist::Difficulty;
+        let horde = |d: Difficulty| {
+            let (mut count, mut speed) = (0, 0.0);
+            for _ in 0..6 {
+                let mut g = Game::new();
+                g.save.difficulty = d;
+                g.start_run();
+                count += g.zombies.len();
+                speed += g.zombies.iter().map(|z| z.speed).sum::<f32>();
+            }
+            (count, speed / count as f32)
+        };
+        let (e, n, h) = (horde(Difficulty::Easy), horde(Difficulty::Normal), horde(Difficulty::Hard));
+        assert!(e.0 < n.0 && n.0 < h.0 && e.1 < n.1 && n.1 < h.1, "{e:?} {n:?} {h:?}");
+        assert!(h.1 < 5.0, "you can still outskate the average one");
     }
 
     #[test]

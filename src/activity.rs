@@ -11,6 +11,7 @@
 //!   Ready (countdown) --> Play --goal reached--> Won   (pays out once)
 //!                           \--too many strikes / time up--> Lost --3 s--> Ready
 use crate::collision::{self, Obb};
+use crate::heist::Difficulty;
 use crate::interior::{self, Theme, CENTRE};
 use crate::math::{angle_diff, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range};
@@ -296,9 +297,27 @@ pub struct Activity {
     solids: Vec<Obb>,
     half: Vec2,
     pub events: Vec<Event>,
+    /// How fast things move and how long the clocks run (set by the difficulty).
+    pace: f32,
+    time: f32,
 }
 
 impl Activity {
+    /// Fitted to the difficulty; call it right after `new`.
+    pub fn tuned(mut self, d: Difficulty) -> Activity {
+        self.pace = d.game_pace();
+        self.time = d.game_time();
+        self.max_strikes = d.game_strikes(self.max_strikes);
+        // Surviving longer isn't easier, so the hotel's night keeps its length.
+        if self.theme != Theme::Haunted {
+            self.time_limit = (self.time_limit * self.time).round();
+        }
+        let phase = self.phase;
+        self.reset();
+        self.phase = phase;
+        self
+    }
+
     pub fn new(theme: Theme, solids: &[Obb]) -> Activity {
         let (goal, time_limit, max_strikes) = match theme {
             Theme::Casino => (1, 0.0, 0),
@@ -329,6 +348,8 @@ impl Activity {
             solids: solids.to_vec(),
             half: theme.half(),
             events: Vec::new(),
+            pace: 1.0,
+            time: 1.0,
         };
         a.reset();
         if theme == Theme::Casino {
@@ -360,10 +381,10 @@ impl Activity {
         match self.theme {
             Theme::Casino => "Stand by the vault at the far end to crack it, then run for the exit!",
             Theme::Club => "Skate onto the glowing tile before the beat runs out. 12 steps!",
-            Theme::Arcade => "Shoot 15 zombie targets in 45 s. Don't hit the clowns!",
+            Theme::Arcade => "Shoot 15 zombie targets before time runs out. Don't hit the clowns!",
             Theme::Coffee => "Press E at the stations in the order shown, then serve at the counter.",
             Theme::Bowling => "Stand behind the rail, aim and click to roll. 30 pins with 5 balls!",
-            Theme::SkatePark => "Grab all 14 floating tokens in 50 s. Shift = turbo!",
+            Theme::SkatePark => "Grab all 14 floating tokens before time runs out. Shift = turbo!",
             Theme::Bank => "Reach the vault. SPACE hops low beams. Touch a laser: back to the start!",
             Theme::Donut => "Stand under the falling donuts to catch 15. Dodge the burnt ones!",
             Theme::Chapel => "Watch the bells ring, then shoot them in the same order.",
@@ -371,7 +392,7 @@ impl Activity {
             Theme::Haunted => "Survive 45 seconds until sunrise. The dead keep coming!",
             Theme::PetShop => "The rubber chickens escaped! Skate into all 8 to catch them.",
             Theme::Museum => "Grab the golden clown at the far end and carry it out. Stay out of the guards' sight!",
-            Theme::Jewelry => "20 seconds! Press E at the glass cases. You keep whatever you grab.",
+            Theme::Jewelry => "Quick! Press E at the glass cases. You keep whatever you grab.",
         }
     }
 
@@ -392,9 +413,9 @@ impl Activity {
         self.clock = self.time_limit;
         self.st = match self.theme {
             Theme::Casino => St::Heist { crack: 0.0, alarm: None },
-            Theme::Club => St::Dance { tile: (4, 2), beat: 4.0, beat_len: 3.4 },
+            Theme::Club => St::Dance { tile: (4, 2), beat: 4.0, beat_len: 3.4 * self.time },
             Theme::Arcade => St::Gallery { targets: Vec::new(), spawn: 0.0 },
-            Theme::Coffee => St::Barista { order: 1, cup: Vec::new(), patience: 32.0, patience_max: 32.0 },
+            Theme::Coffee => St::Barista { order: 1, cup: Vec::new(), patience: 32.0 * self.time, patience_max: 32.0 * self.time },
             Theme::Bowling => St::Bowling { ball: None, pins: rack(), balls_left: 5, settle: 0.0, last: 0 },
             Theme::SkatePark => St::Tokens { tokens: self.place_tokens(14) },
             Theme::Bank => St::Lasers { beams: lasers(), cooldown: 0.0, t: 0.0 },
@@ -482,6 +503,7 @@ impl Activity {
             self.clock += dt;
         }
         let half = self.half;
+        let (pace, time) = (self.pace, self.time);
         match &mut self.st {
             St::Heist { crack, alarm: None } => {
                 // Stepping away doesn't lose progress.
@@ -493,7 +515,7 @@ impl Activity {
                     }
                 }
                 if *crack >= CRACK_SECS {
-                    self.st = St::Heist { crack: CRACK_SECS, alarm: Some(LOCKDOWN_SECS) };
+                    self.st = St::Heist { crack: CRACK_SECS, alarm: Some(LOCKDOWN_SECS * time) };
                     out.pop(Vec3::from_xz(CENTRE + interior::CASINO_VAULT, 3.0), "VAULT OPEN!");
                     out.ev.push(Event::Alarm);
                     out.say("ALARM! Get to the exit before the lockdown!", 4.0);
@@ -518,7 +540,7 @@ impl Activity {
                         out.sfx(Sfx::Ding, 0.7);
                         let words = ["GROOVY!", "FUNKY!", "NICE MOVES!", "BOOGIE!"];
                         out.pop(Vec3::from_xz(c, 2.4), words[(rand_range(0.0, 4.0) as usize) % 4]);
-                        *beat_len = (*beat_len - 0.12).max(2.0);
+                        *beat_len = (*beat_len - 0.12).max(2.0 * time);
                     } else {
                         out.strike += 1;
                         out.sfx(Sfx::Buzz, 0.7);
@@ -534,7 +556,7 @@ impl Activity {
                     *spawn = rand_range(0.45, 0.85);
                     let rail = (rand_range(0.0, 3.0) as usize).min(2);
                     let dir = if rail == 1 { -1.0 } else { 1.0 };
-                    let speed = rand_range(4.0, 7.5) + rail as f32;
+                    let speed = (rand_range(4.0, 7.5) + rail as f32) * pace;
                     targets.push(Target { rail, z: -dir * RAIL_Z, vel: dir * speed, zombie: rand_chance(0.72), hit: None });
                 }
                 for tg in targets.iter_mut() {
@@ -651,7 +673,7 @@ impl Activity {
                 }
             }
             St::Lasers { beams, cooldown, t } => {
-                *t += dt;
+                *t += dt * pace;
                 *cooldown -= dt;
                 let mut hit = false;
                 let l = ctx.pos - CENTRE;
@@ -681,9 +703,9 @@ impl Activity {
                 *spawn -= dt;
                 let level = self.count as f32;
                 if *spawn <= 0.0 && donuts.len() < 4 {
-                    *spawn = (1.4 - level * 0.05).max(0.65);
+                    *spawn = (1.4 - level * 0.05).max(0.65) / pace;
                     let pos = local(rand_range(-14.0, 20.0), rand_range(-12.0, 12.0));
-                    donuts.push(Donut { pos, y: 10.5, vel: 3.2 + level * 0.08, burnt: rand_chance(0.25), spin: 0.0 });
+                    donuts.push(Donut { pos, y: 10.5, vel: (3.2 + level * 0.08) * pace, burnt: rand_chance(0.25), spin: 0.0 });
                 }
                 donuts.retain_mut(|d| {
                     d.y -= d.vel * dt;
@@ -736,10 +758,10 @@ impl Activity {
                 *spawn -= dt;
                 let level = self.count as f32;
                 if *spawn <= 0.0 && balloons.len() < 9 {
-                    *spawn = (0.95 - level * 0.015).max(0.6);
+                    *spawn = (0.95 - level * 0.015).max(0.6) / pace;
                     let pos = local(rand_range(-2.0, 24.0), rand_range(-14.0, 14.0));
                     let col = (rand_range(0.0, 6.0) as usize).min(5);
-                    balloons.push(Balloon { pos, y: 0.6, vel: rand_range(0.9, 1.5) + level * 0.03, bomb: rand_chance(0.2), col, sway: rand_range(0.0, std::f32::consts::TAU) });
+                    balloons.push(Balloon { pos, y: 0.6, vel: (rand_range(0.9, 1.5) + level * 0.03) * pace, bomb: rand_chance(0.2), col, sway: rand_range(0.0, std::f32::consts::TAU) });
                 }
                 balloons.retain_mut(|b| {
                     b.y += b.vel * dt;
@@ -760,7 +782,7 @@ impl Activity {
                 *spawn -= dt;
                 if *spawn <= 0.0 {
                     let elapsed = self.time_limit - self.clock;
-                    *spawn = (2.3 - elapsed * 0.03).max(1.0);
+                    *spawn = (2.3 - elapsed * 0.03).max(1.0) / pace;
                     if ctx.zombies_left < 12 {
                         let options: Vec<Vec2> = interior::COFFINS
                             .iter()
@@ -778,7 +800,7 @@ impl Activity {
             St::Museum { guards, got } => {
                 let mut caught = None;
                 for g in guards.iter_mut() {
-                    g.walk(dt);
+                    g.walk(dt * pace);
                     let seen = !ctx.hidden && g.sees(ctx.pos, &self.solids);
                     g.alert = (g.alert + if seen { dt / GUARD_SURE } else { -dt }).clamp(0.0, 1.0);
                     if g.alert >= 1.0 {
@@ -1663,5 +1685,24 @@ mod tests {
             b.update(&ctx(local(-20.0, 0.0)));
         }
         assert!(matches!(b.phase, Phase::Lost(_)), "empty-handed");
+    }
+
+    #[test]
+    fn harder_games_are_faster_and_less_forgiving() {
+        let make = |t: Theme, d| Activity::new(t, &solids(t)).tuned(d);
+        for t in Theme::ALL {
+            let (e, n, h) = (make(t, Difficulty::Easy), make(t, Difficulty::Normal), make(t, Difficulty::Hard));
+            let plain = Activity::new(t, &solids(t));
+            assert_eq!((n.time_limit, n.max_strikes, n.phase), (plain.time_limit, plain.max_strikes, plain.phase), "{t:?}: normal is untouched");
+            assert!(e.goal == n.goal && n.goal == h.goal && e.pace < n.pace && n.pace < h.pace);
+            if n.max_strikes > 0 {
+                assert!(e.max_strikes > n.max_strikes && n.max_strikes > h.max_strikes && h.max_strikes > 0, "{t:?}");
+            } else {
+                assert!(e.max_strikes == 0 && h.max_strikes == 0, "{t:?}: mistakes still don't count");
+            }
+            if n.time_limit > 0.0 && t != Theme::Haunted {
+                assert!(e.clock > n.clock && n.clock > h.clock, "{t:?}");
+            }
+        }
     }
 }
