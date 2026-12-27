@@ -27,10 +27,27 @@ impl Digest {
 }
 
 impl Game {
+    /// Add the tick just played to the recording.
+    pub(super) fn record(&mut self, tick: Tick) {
+        let Some(mut r) = self.recorder.take() else { return };
+        if r.ticks.len() >= crate::replay::MAX_TICKS as usize {
+            return; // too long to check: play on without a recording
+        }
+        r.digest.add(tick.bits());
+        self.fingerprint(&mut r.digest, r.ticks.len().is_multiple_of(60));
+        r.ticks.push(tick);
+        self.recorder = Some(r);
+    }
+
+    /// The fingerprint of the run so far, or of the run that just ended.
+    pub fn digest(&self) -> u64 {
+        self.recorder.as_ref().map(|r| r.digest.0).or(self.finished.as_ref().map(|r| r.digest)).unwrap_or(0)
+    }
+
     /// Mix the state of the game into `d`: you and the score every tick, everybody
     /// else once a second (`all`). The random generator's state is the sharpest part,
     /// because almost anything going differently moves it.
-    pub fn fingerprint(&self, d: &mut Digest, all: bool) {
+    fn fingerprint(&self, d: &mut Digest, all: bool) {
         d.add(crate::rng::state());
         d.add((self.score as u64) << 32 | self.bag.cash as u64);
         d.add((self.player.health as u64) << 8 | self.mode as u64);
@@ -80,6 +97,20 @@ pub mod robot {
             self.r ^= self.r << 17;
             (self.r >> 24) as u32
         }
+        /// Play a whole run (at most `ticks` long) and hand over the recording.
+        pub fn recording(seed: u64, ticks: u32) -> Replay {
+            let mut g = Game::new(seed, Save { upgrades: [1; 7], gadgets: [5; 4], ..Default::default() });
+            let mut robot = Robot::new(seed);
+            g.start_run();
+            for _ in 0..ticks {
+                let input = robot.play(&g);
+                g.update(&input, crate::TICK);
+                if g.mode != Mode::Playing {
+                    break;
+                }
+            }
+            g.finished.take().unwrap_or_else(|| g.recorder.take().unwrap().finish(g.score))
+        }
         pub fn play(&mut self, g: &Game) -> Input {
             if self.t.is_multiple_of(20) {
                 let v = self.roll();
@@ -119,7 +150,6 @@ mod tests {
             g.update(&Input::default(), DT);
         }
         g.update(&Input { confirm: true, ..Default::default() }, DT);
-        let mut d = Digest::default();
         for t in 0..ticks {
             if t == ticks / 2 && pause > 0 {
                 g.update(&Input { pause: true, ..Default::default() }, DT);
@@ -130,14 +160,13 @@ mod tests {
             }
             let input = robot.play(&g);
             g.update(&input, DT);
-            g.fingerprint(&mut d, t % 60 == 0);
             if g.mode != Mode::Playing {
                 break;
             }
         }
-        (d.0, g.score)
+        (g.digest(), g.score)
     }
-    const DT: f32 = 1.0 / 60.0;
+    const DT: f32 = crate::TICK;
 
     #[test]
     fn the_same_seed_and_moves_always_give_the_same_run() {
@@ -158,5 +187,5 @@ mod tests {
         let got: Vec<(u64, u32)> = (1..=4).map(|s| run(s, 6000, 0, 0)).collect();
         assert_eq!(got, GOLDEN);
     }
-    const GOLDEN: [(u64, u32); 4] = [(4688685655776393822, 200), (17486919965598116087, 580), (1381389112255586369, 590), (13430803340487762418, 2900)];
+    const GOLDEN: [(u64, u32); 4] = [(14779463878780879195, 200), (9995020126472707181, 430), (628151958752943936, 590), (2983290962590397203, 2810)];
 }

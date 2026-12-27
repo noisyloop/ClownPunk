@@ -26,7 +26,6 @@ pub fn seed(s: u64) {
 }
 
 /// Where the generator is now. Two runs that differ anywhere soon differ here.
-#[cfg(test)]
 pub fn state() -> u64 {
     STATE.get()
 }

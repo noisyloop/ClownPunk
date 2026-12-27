@@ -18,7 +18,6 @@
 //!   zombie AI -> zombie/player/car contact -> win/lose checks.
 mod crime;
 mod pursuit;
-#[cfg(test)]
 pub mod record;
 mod sights;
 mod street;
@@ -34,6 +33,7 @@ use crate::math::{DetMath, angle_diff, approach, Color, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range, Input};
 use crate::people::Person;
 use crate::player::{self, Player};
+use crate::replay::{Recorder, Replay, Start, Tick};
 use crate::save::Save;
 use crate::interior::{self, Interior};
 use crate::pursuit::Pursuit;
@@ -257,6 +257,11 @@ pub struct Game {
     /// Seconds of play. Unlike `anim_time` it stands still in menus and pauses, so how
     /// long you looked at the title screen can't change the run.
     clock: f32,
+    /// The recording of the run being played, and of the one that just ended.
+    recorder: Option<Recorder>,
+    pub finished: Option<Replay>,
+    /// The best score with a replay that passed (the main loop fills this in).
+    pub verified: Option<u32>,
     pub save: Save,
     /// `save` changed: the main loop should write it to disk.
     pub save_dirty: bool,
@@ -374,6 +379,9 @@ impl Game {
             best_combo: 0,
             seed,
             clock: 0.0,
+            recorder: None,
+            finished: None,
+            verified: None,
             save,
             save_dirty: false,
             new_best: false,
@@ -563,15 +571,18 @@ impl Game {
     /// A fresh world, keeping what's saved.
     fn renew(&mut self) {
         let (save, dirty, job) = (self.save, self.save_dirty, self.job);
+        let (finished, verified) = (self.finished.take(), self.verified);
         *self = Game::new(crate::rng::fresh_seed(), save);
         self.save_dirty = dirty;
+        (self.finished, self.verified) = (finished, verified);
         while self.job == job {
             self.job = Game::random_job(); // never the same one twice running
         }
     }
 
-    fn start_run(&mut self) {
+    pub fn start_run(&mut self) {
         self.mode = Mode::Playing;
+        self.recorder = Some(Recorder::new(Start { seed: self.seed, difficulty: self.save.difficulty, upgrades: self.save.upgrades, gadgets: self.save.gadgets, job: self.job }));
         // From here on nothing may depend on what happened in the menus.
         crate::rng::seed(!self.seed);
         self.clock = 0.0;
@@ -679,7 +690,20 @@ impl Game {
                 }
             }
             Mode::Shop => self.update_shop(input),
-            Mode::Playing => self.update_playing(input, dt),
+            Mode::Playing => {
+                // Play exactly what gets recorded, rounding and all.
+                let tick = Tick::of(input);
+                self.update_playing(&Input { pause: input.pause, ..tick.input() }, dt);
+                if !input.pause {
+                    self.record(tick);
+                }
+            }
+        }
+        // The run is over: the recording is complete.
+        if self.run_saved {
+            if let Some(r) = self.recorder.take() {
+                self.finished = Some(r.finish(self.score));
+            }
         }
     }
 
