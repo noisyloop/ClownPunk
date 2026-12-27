@@ -98,7 +98,8 @@ Linux only. Unpack and run `clownpunk`:
 
 | System | Download |
 |--------|----------|
-| Linux (64-bit) | [clownpunk-0.11.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.11.0-linux-x64.zip) (0.11.0, newest: new graphics, people, the big wheel, the Sphere) |
+| Linux (64-bit) | [clownpunk-0.12.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.12.0-linux-x64.zip) (0.12.0, newest: recorded runs, verified scores and `--verify`) |
+| Linux (64-bit) | [clownpunk-0.11.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.11.0-linux-x64.zip) (0.11.0, new graphics, people, the big wheel, the Sphere) |
 | Linux (64-bit) | [clownpunk-0.9.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.9.0-linux-x64.zip) (0.9.0, difficulty, street life, police cars, gadgets) |
 | Linux (64-bit) | [clownpunk-0.8.1-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.1-linux-x64.zip) (0.8.1, drone gun and money sacks) |
 | Linux (64-bit) | [clownpunk-0.8.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.0-linux-x64.zip) (0.8.0, the heist update) |
