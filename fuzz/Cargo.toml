@@ -1,0 +1,33 @@
+# Only for fuzzing; the game never uses any of this. Needs nightly Rust:
+#   cargo install cargo-fuzz
+#   cargo +nightly fuzz run verify      (damaged files)
+#   cargo +nightly fuzz run inputs      (well-formed files with wild inputs)
+[package]
+name = "clownpunk-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+clownpunk = { path = ".." }
+
+[[bin]]
+name = "verify"
+path = "fuzz_targets/verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "inputs"
+path = "fuzz_targets/inputs.rs"
+test = false
+doc = false
+bench = false
+
+# Not part of the game's build.
+[workspace]

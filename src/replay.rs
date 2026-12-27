@@ -348,6 +348,36 @@ pub fn verify_up_to(bytes: &[u8], max: u32) -> Verdict {
     }
 }
 
+/// Turn any bytes into a well-formed replay file, so that fuzzing gets past the
+/// format and into the simulation. Ten bytes choose the start, then every eight
+/// bytes are one tick, repeated a few times.
+pub fn file_from_any_bytes(data: &[u8]) -> Vec<u8> {
+    let at = |k: usize| data.get(k).copied().unwrap_or(0);
+    let start = Start {
+        seed: at(0) as u64,
+        difficulty: Difficulty::ALL[at(1) as usize % 3],
+        upgrades: std::array::from_fn(|k| at(2 + k % 4) as u32 % (UPGRADES[k].1 + 1)),
+        gadgets: std::array::from_fn(|k| at(6 + k % 3) as u32 % (GADGET_MAX + 1)),
+        job: Job::ALL[at(9) as usize % Job::ALL.len()],
+    };
+    let mut ticks = Vec::new();
+    for c in data.get(10..).unwrap_or(&[]).as_chunks::<8>().0 {
+        let t = Tick {
+            buttons: u16::from_le_bytes([c[0], c[1]]) & ((1 << BUTTONS) - 1),
+            look: [i16::from_le_bytes([c[2], c[3]]).max(-i16::MAX), i16::from_le_bytes([c[4], c[5]]).max(-i16::MAX)],
+            weapon: c[6] % (MAX_WEAPON + 1),
+            step: (c[7] & 7).min(6) as i8 - MAX_STEP,
+        };
+        let held = Tick { buttons: t.buttons, ..Tick::default() };
+        ticks.push(t);
+        ticks.extend(std::iter::repeat_n(held, (c[7] >> 3) as usize * 4));
+    }
+    if ticks.is_empty() {
+        ticks.push(Tick::default());
+    }
+    encode(&Replay { game_version: "fuzz".to_owned(), start, ticks, score: 0, digest: 0 })
+}
+
 /// Play the inputs again from the start. Gives the score and the fingerprint, or the
 /// tick at which the run ended if there are inputs left over.
 fn play(r: &Replay) -> Result<(u32, u64), usize> {
@@ -562,5 +592,81 @@ mod tests {
         let mut longer = file;
         longer.push(0);
         assert!(matches!(verify(&longer), Verdict::Invalid(_)));
+    }
+
+    #[test]
+    fn mouse_movement_can_never_be_infinite_or_not_a_number() {
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -1e30] {
+            let i = Tick::of(&Input { look_dx: v, look_dy: v, weapon: 200, weapon_step: -128, ..Default::default() }).input();
+            assert!(i.look_dx.abs() < 2048.0 && i.look_dy.abs() < 2048.0 && i.weapon == 0 && i.weapon_step == -3);
+        }
+    }
+
+    #[test]
+    fn lies_in_the_header_are_refused_before_anything_runs() {
+        let r = Replay { ticks: vec![Tick::default(); 40], ..Robot::recording(1, 60) };
+        let file = encode(&r);
+        let v = 8 + r.game_version.len(); // where the seed starts
+        let put = |at: usize, b: &[u8]| {
+            let mut f = file.clone();
+            f[at..at + b.len()].copy_from_slice(b);
+            verify(&f)
+        };
+        for (what, verdict) in [
+            ("difficulty", put(v + 8, &[3])),
+            ("upgrade", put(v + 9, &[200])),
+            ("gadget", put(v + 16, &[10])),
+            ("job", put(v + 20, &[99])),
+            ("four billion ticks", put(v + 33, &[255; 4])),
+            ("no ticks", put(v + 33, &[0; 4])),
+            ("two hours of ticks in a tiny file", put(v + 33, &MAX_TICKS.to_le_bytes())),
+            ("a terminal escape in the version", put(8, &[0x1b])),
+            ("huge file", verify(&vec![0; MAX_BYTES + 1])),
+            ("empty file", verify(&[])),
+        ] {
+            assert!(matches!(verdict, Verdict::Invalid(_)), "{what}: {verdict:?}");
+        }
+        assert!(read("/dev/zero".as_ref()).is_err() && read("/".as_ref()).is_err() && read("/no/such/file".as_ref()).is_err());
+    }
+
+    #[test]
+    fn randomly_damaged_files_never_crash_or_verify() {
+        let good = encode(&Robot::recording(6, 240));
+        let mut r = 0x1234_5678_9abc_def1u64;
+        let mut roll = |n: usize| {
+            r ^= r << 13;
+            r ^= r >> 7;
+            r ^= r << 17;
+            (r >> 16) as usize % n
+        };
+        for _ in 0..1500 {
+            let mut f = good.clone();
+            for _ in 0..1 + roll(3) {
+                let at = roll(f.len());
+                match roll(3) {
+                    0 => f[at] ^= 1 << roll(8),
+                    1 => f[at] = roll(256) as u8,
+                    _ => {
+                        f.remove(at);
+                    }
+                }
+            }
+            if f != good {
+                assert!(!matches!(verify_up_to(&f, 600), Verdict::Verified(_)));
+            }
+        }
+        // Wild but well-formed inputs: every button at once, giant mouse swings...
+        for _ in 0..60 {
+            let bytes: Vec<u8> = (0..170).map(|_| roll(256) as u8).collect();
+            assert!(matches!(verify(&file_from_any_bytes(&bytes)), Verdict::Mismatch(_)));
+        }
+    }
+
+    /// Makes the sample for `tests/verify.rs`. Run it after raising `SIM_VERSION`:
+    /// `cargo test --release write_the_sample -- --ignored`
+    #[test]
+    #[ignore]
+    fn write_the_sample() {
+        std::fs::write("tests/sample.replay", encode(&Robot::recording(4, 3600))).unwrap();
     }
 }
