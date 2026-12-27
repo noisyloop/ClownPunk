@@ -113,6 +113,7 @@ impl Game {
             return;
         }
         self.tally.atms += 1;
+        self.panic(pos, PEOPLE_SCARE);
         self.score += 50;
         self.booms.push(Boom { pos: Vec3::from_xz(pos, 1.5), ttl: BOOM_TTL, size: 0.6 });
         self.sfx_at(Sfx::Boom, Vec3::from_xz(pos, 1.5), 0.6);
@@ -122,7 +123,7 @@ impl Game {
         self.say("JACKPOT! Grab the cash before the cops get here!", 3.0);
     }
 
-    fn pay_street(&mut self, cash: u32, at: Vec3, text: &'static str) {
+    pub(super) fn pay_street(&mut self, cash: u32, at: Vec3, text: &'static str) {
         self.bag.cash += cash; // loose change weighs nothing
         self.play(Sfx::Cash, 0.8);
         self.popups.push(Popup { pos: at, text, ttl: 0.9 });
@@ -334,6 +335,7 @@ impl Game {
             let near = |q: Vec2| (0.0..2.2).contains(&at.y) && q.dist(at.xz()) < 0.85;
             let cop = self.cops.iter().position(|c| c.up() && near(c.pos));
             let zombie = self.zombies.iter().position(|z| z.state == ZState::Walking && near(z.pos));
+            let person = self.people.iter().position(|p| p.up() && near(p.pos));
             let wall = at.y <= 0.05 || boxes.iter().any(|o| o.ray(from, step.norm(), len).is_some());
             if let Some(f) = face {
                 self.pay_street(PIE_CASH, f + Vec3::new(0.0, 1.0, 0.0), "SPLAT! +$20");
@@ -347,8 +349,10 @@ impl Game {
                 let push = self.street.pies[i].vel.xz().norm() * 5.0;
                 self.zombies[z].kill(push);
                 self.zombie_down();
+            } else if let Some(i) = person {
+                self.hurt_person(i, Vec2::ZERO, "SPLAT!");
             }
-            if face.is_some() || cop.is_some() || zombie.is_some() || wall {
+            if face.is_some() || person.is_some() || cop.is_some() || zombie.is_some() || wall {
                 self.sfx_at(Sfx::Splat, at, 0.7);
                 self.street.pies.swap_remove(i);
             } else {

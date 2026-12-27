@@ -340,6 +340,25 @@ impl Gfx {
         }
     }
 
+    /// One flat rectangle, half-sizes `u` and `v`, seen from either side.
+    pub fn panel(&mut self, center: Vec3, u: Vec3, v: Vec3, color: Color, tex: Tex, kind: f32) {
+        if !self.in_sight(center, u.len() + v.len()) {
+            return;
+        }
+        let mut n = u.cross(v).norm();
+        if n.dot(self.cam - center) < 0.0 {
+            n = -n;
+        }
+        let per_metre = 1.0 / tex.look().metres;
+        let b = &mut self.batches[self.layer * SLOTS + tex as usize];
+        let base = b.v.len() as u32;
+        for (su, sv) in [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)] {
+            let p = center + u * su + v * sv;
+            b.v.push(Self::vert(p, box_uv(p, n, per_metre), n, kind, color));
+        }
+        b.i.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
     pub fn blob(&mut self, center: Vec3, radii: Vec3, rot: &Mat3, color: Color, tex: Tex, kind: f32) {
         let big = radii.x.max(radii.y).max(radii.z);
         if !self.in_sight(center, big) {

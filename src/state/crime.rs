@@ -155,6 +155,9 @@ impl Game {
     /// Building `di` was robbed. Returns the line to show.
     pub(super) fn rob(&mut self, di: usize) -> String {
         let theme = self.world.doors[di].theme;
+        if theme == interior::Theme::Sphere {
+            self.orb_hacked();
+        }
         let (cash, kg) = heist::loot(theme);
         // Smash and grab: only what you had time to take.
         let share = self.activity.as_ref().map_or(1.0, |a| a.haul());
@@ -164,10 +167,12 @@ impl Game {
         let cash = (cash as f32 * rand_range(0.085, 0.115)).round() as u32 * 10;
         let got = self.stash(cash, kg);
         // The casino's alarm already raised the stars.
-        if theme != interior::Theme::Casino {
+        if !matches!(theme, interior::Theme::Casino | interior::Theme::Sphere) {
             self.raise_wanted(1);
         }
-        if got < cash {
+        if theme == interior::Theme::Sphere {
+            format!("+${got}. Your face is on it now, and every cop is staring at that instead of you!")
+        } else if got < cash {
             format!("BAG FULL: only ${got} of ${cash} fits. Get to the finish arch!")
         } else {
             format!("+${got} in the bag. Rob another, or run for the arch?")
@@ -260,6 +265,7 @@ impl Game {
         let level = self.save.difficulty;
         let run = COP_SPEED[(stars.max(1) - 1) as usize] * level.cop_speed();
         let drone = self.drone.active.then_some(self.drone.pos);
+        let riding = self.wheel.ride.is_some();
 
         // Look, then walk.
         let mut seer = None;
@@ -272,7 +278,7 @@ impl Game {
             c.view = VIEW_RANGE * level.view();
             // A closer clown is a better clown.
             let decoy = self.street.decoys.iter().filter(|_| stars > 0).map(|d| d.pos).find(|d| c.pos.dist(*d) < DECOY_RANGE.min(c.pos.dist(at) + 12.0));
-            c.sees = stars > 0 && decoy.is_none() && c.can_see(at, head, &boxes) && !crate::street::smoke_between(&self.street.smoke, c.pos, at);
+            c.sees = stars > 0 && !riding && decoy.is_none() && c.can_see(at, head, &boxes) && !crate::street::smoke_between(&self.street.smoke, c.pos, at);
             if let Some(d) = decoy {
                 c.investigate(d);
             } else if c.sees {
@@ -379,7 +385,7 @@ impl Game {
 
     /// Cops tackle you on foot and drag you out of a stopped car.
     fn cop_contact(&mut self, at: Vec2, dt: f32) {
-        if self.wanted.stars == 0 || self.flying {
+        if self.wanted.stars == 0 || self.flying || self.wheel.ride.is_some() {
             self.drag_t = 0.0;
             return;
         }
@@ -494,6 +500,7 @@ impl Game {
             self.play(Sfx::Cannon, 0.4);
             self.shoot(at, dir, at + dir * 1.2 - Vec3::new(0.0, 0.35, 0.0), &boxes, true, 1.0, DRONE_GUN_RANGE);
             self.noise(at.xz(), PISTOL_NOISE);
+            self.panic(at.xz(), PEOPLE_SCARE);
         }
         self.magnet();
         if self.drone.carrying.is_none() {

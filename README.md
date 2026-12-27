@@ -20,6 +20,19 @@ GL drawing, audio, random numbers).
 ## Screenshots
 
 <p align="center">
+  <img src="docs/orb.png" alt="The Honkosphere, a giant glowing eye beside the Strip" width="720"><br>
+  <sub>The Honkosphere is watching. Hack it and it shows your face instead.</sub>
+</p>
+<p align="center">
+  <img src="docs/wheel.png" alt="The big wheel over the Strip" width="720"><br>
+  <sub>The big wheel. Ride it, pop the gold balloons, hide from the cops.</sub>
+</p>
+<p align="center">
+  <img src="docs/people.png" alt="People strolling along the sidewalk" width="720"><br>
+  <sub>People out for the night. Try not to run them over.</sub>
+</p>
+
+<p align="center">
   <img src="docs/title.png" alt="The ClownPunk title screen" width="720"><br>
   <sub>The title screen, over the parking lot.</sub>
 </p>
@@ -84,7 +97,8 @@ Linux only. Unpack and run `clownpunk`:
 
 | System | Download |
 |--------|----------|
-| Linux (64-bit) | [clownpunk-0.9.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.9.0-linux-x64.zip) (0.9.0, newest: difficulty, street life, police cars, gadgets) |
+| Linux (64-bit) | [clownpunk-0.11.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.11.0-linux-x64.zip) (0.11.0, newest: new graphics, people, the big wheel, the Sphere) |
+| Linux (64-bit) | [clownpunk-0.9.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.9.0-linux-x64.zip) (0.9.0, difficulty, street life, police cars, gadgets) |
 | Linux (64-bit) | [clownpunk-0.8.1-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.1-linux-x64.zip) (0.8.1, drone gun and money sacks) |
 | Linux (64-bit) | [clownpunk-0.8.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.0-linux-x64.zip) (0.8.0, the heist update) |
 | Linux (64-bit) | [clownpunk-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-linux-x64.zip) (0.4.0, the older version) |
@@ -216,6 +230,29 @@ The first time you start this version you get **$500** and some gadgets, and **$
 * **A job** (top left) is picked for every run, such as "Smash 3 ATMs" or "Rob the bank with no
   stars". Do it and reach the arch for a $400-$1,000 bonus.
 
+### People
+
+* Men and women stroll along the Strip, stop to look at the sights and hang around in most of
+  the buildings. They run from gunshots and zombies and dive out of the way of cars; the slow
+  ones don't make it.
+* They get back up after a few seconds. About one in eight calls the cops when you hurt them
+  (one star, and only if you had none).
+
+### The big wheel
+
+* Stand at the pink gate under the wheel (on the right, just after the second ramp) and press
+  **E**. A turn takes a minute; **F** gets you off early.
+* Shoot the 14 gold balloons for $30 each. All of them pay $300 more. Balloons come once a run.
+* No cop can see you up there, so your stars fade while you ride. It's closed at three stars.
+
+### The Sphere
+
+* The giant ball on the left, just after the third ramp. Its door is always there. Inside, red
+  **glitches** break out all over the dome: shoot 18 of them before they grow, and don't let
+  four crash.
+* Win and it shows a laughing clown for the rest of the run. You get $900, no star, and every
+  star you had is gone: the cops are all staring at it.
+
 ### Police cars and the chief
 
 * At two stars **police cars** chase your car. They ram you: every third hard hit costs a heart.
@@ -293,7 +330,7 @@ The first time you start this version you get **$500** and some gadgets, and **$
     Your money, upgrades, best score, best combo and run count are saved to `~/.local/share/clownpunk/save.txt`
     (`%APPDATA%` on Windows, or `$CLOWNPUNK_SAVE`). The Game Over and Win screens show a summary.
     **M** mutes the music and the sound effects (all synthesised in code).
-17. **Buildings.** Fourteen buildings along the Strip have a glowing **door** in the sidewalk
+17. **Buildings.** Fifteen buildings along the Strip have a glowing **door** in the sidewalk
     wall (a beacon, a sign and a floor mat; look for the tall coloured light beams). On foot,
     stand at one and press **E** to go in. **Every door is a different activity**, dealt out in
     a random order each run:
@@ -314,6 +351,7 @@ The first time you start this version you get **$500** and some gadgets, and **$
     | Pet shop | **Chicken Chase** | The rubber chickens escaped: skate into all 8 in 60 s (corner them!). |
     | Museum | **The Golden Clown** | Sneak past four guards (you can see where they look), grab the golden clown at the far end and carry it out. Spotted 3 times and it starts over. |
     | Jewelry store | **Smash and Grab** | 20 s to smash as many glass cases as you can (**E**). You keep the share you smashed. |
+    | The Sphere | **Hack the Sphere** | Shoot 18 red glitches on the dome before they crash it. 4 crashes and it starts over. |
 
     Each activity counts down **GET READY**, then shows its progress, time and misses under the
     objective banner. Fail and it restarts after 3 seconds. Win and you get 500 points (plus a
@@ -348,15 +386,22 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/street.rs` | **Street life**: cash machines, armored truck, pie stand, rings, drone races, dropped gadgets. |
 | `src/pursuit.rs` | How **police cars** drive and how the **chief** flies. |
 | `src/state/street.rs`, `src/state/pursuit.rs` | Connect those two to you, the cops and the bag. |
+| `src/people.rs` | The **people**: what they look like, strolling, fleeing, diving and getting back up. |
+| `src/sights.rs` | The **big wheel** and where the **Sphere** stands. |
+| `src/state/sights.rs` | Connects people, wheel and Sphere to you, the cars and the cops. |
 | `src/zombies.rs` | Zombie **AI states** (walking / dead) and bullet hit volumes. |
 | `src/world.rs` | The static level: lot, the **winding Strip** (`road_z`), **ramps**, casinos, lamps, palms, obstacles. |
 | `src/collision.rs` | **Collision and raycasting**: circle-vs-oriented-box push-out, ray-vs-box (slab), ray-vs-sphere. |
 | `src/render.rs` | Draws the scene, first-person hands/board/dashboard, HUD and menus, using only `platform`. `src/render/street.rs` holds the street and police pictures. |
+| `src/render/buildings.rs` | The **hotels and casinos**: windows, balconies, entrances, video walls, roofs and signs. |
+| `src/render/letters.rs` | The **neon lettering** on signs. |
+| `src/render/dress.rs` | What decorates the **rooms**: panelling, pictures, lamps, chandeliers, plants. |
+| `src/render/sights.rs`, `src/render/people.rs` | The wheel, the Sphere's picture shows, and the people. |
 | `src/platform.rs` | **The only file that calls macroquad** (with its renderer below). Window, input, camera, drawing, random. |
 | `src/platform/gfx.rs` | The **3D renderer**: collects boxes and blobs into batches, then draws mirror image, scene and glow. The shaders are the `.vert` / `.frag` files next to it. |
 | `src/platform/textures.rs` | **Every texture**, painted in code, and how shiny, bumpy and wet each material is. |
 | `src/math.rs` | Tiny `Vec2` / `Vec3` / `Mat3` / `Color` so gameplay does not depend on any engine's types. |
-| `src/interior.rs` | **Building interiors** (fourteen themes): floor plan, furniture, collision boxes. |
+| `src/interior.rs` | **Building interiors** (fifteen themes): floor plan, furniture, collision boxes. |
 | `src/activity.rs` | The **mini-game behind every door** (dance-off, barista rush, bowling, laser maze...): one small state machine per activity, fed by the game each tick. |
 | `src/sfx.rs` | The **sound effects** (shots, booms, shield, pickups...), synthesised at startup. |
 | `src/save.rs` | The tiny plain-text **save file** (best score and stats). |
@@ -383,7 +428,7 @@ Re-implement the public functions of `platform.rs` and nothing else changes:
   `set_mouse_captured`
 * 3D: `begin_3d` (first-person camera), `begin_hands`, `begin_ui`, `world_to_screen`,
   `draw_box` (oriented box, see `Mat`), `draw_aabb`, `draw_blob`, `draw_ball`,
-  `draw_fan`, `draw_disc`, `draw_shadow`, `add_light`
+  `draw_panel` (flat rectangle), `draw_fan`, `draw_disc`, `draw_shadow`, `add_light`
 * 2D: `draw_rect`, `draw_circle`, `draw_ring`, `draw_text`, `text_width`
 * misc: `seed_rng`, `rand_range`, `rand_chance`, `save_screenshot`, `env`
 
@@ -394,7 +439,7 @@ mirror), then the scene with textures, bumps and the 24 nearest lights, then a g
 everything neon. **Low** skips the mirror, the glow and the bumps and uses 8 lights.
 A computer that can't do High uses Low by itself.
 
-**Make it yours.** Two easy places to play:
+**Make it yours.** Easy places to play:
 
 * `Tex::look` in `src/platform/textures.rs`: one line per material with its size in metres,
   gloss, mirror, bumps and puddles. Set the asphalt's last number to `0.0` for a dry night.
@@ -402,6 +447,12 @@ A computer that can't do High uses Low by itself.
   `pavement`, `concrete`, `brick`, `glass`, `carpet`, `marble`, `wood`, `metal`) in
   `~/.local/share/clownpunk/textures/`, for example `brick.png`. Square pictures that tile
   work best. The game uses the picture's light and dark and keeps its own colours.
+* `WORDS` and `BLADES` in `src/render/buildings.rs`: what the neon signs say (capital letters).
+* `picture` in `src/render/sights.rs`: what the Sphere shows. It gets a spot on the ball
+  (`u` right, `v` up) and the time, and returns a colour.
+* `Look::random` in `src/people.rs`: clothes, hair and how likely each is.
+* `PEOPLE...` and `WHEEL...` at the end of `src/config.rs`: how many people, how many call the
+  cops, balloons and prizes.
 
 ### Tuning
 

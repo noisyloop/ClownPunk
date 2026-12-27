@@ -6,6 +6,7 @@
 //!
 //!   CLOWN_AUTOSHOT=/tmp/shot xvfb-run -a ./target/release/clownpunk
 use crate::math::Vec2;
+use crate::people::Person;
 use crate::platform::{self, Input};
 use crate::state::{Game, Mode};
 use crate::world;
@@ -191,7 +192,7 @@ impl Smoke {
         }
         // Scenes: the parked UFO in the lot, then flying it and shooting a saucer.
         if self.laser_at > 0 {
-            // 14 rooms, six frames each, sit in the middle of the numbering.
+            // The rooms, six frames each, sit in the middle of the numbering.
             let raw = self.frame.saturating_sub(self.laser_at);
             if let Some(k) = raw.checked_sub(46).filter(|k| *k < 6 * ROOMS) {
                 let theme = crate::interior::Theme::ALL[(k / 6) as usize];
@@ -221,6 +222,7 @@ impl Smoke {
                 }
                 22 => self.shot("ufo_parked"),
                 24 => {
+                    (game.bag.cash, game.bag.kg) = (0, 0.0); // the UFO won't lift much
                     game.player.pos = game.ufo.pos + Vec2::new(-3.5, 0.0);
                     input.interact = true;
                 }
@@ -517,10 +519,67 @@ impl Smoke {
                 213 | 217 => input.page = 1,
                 215 => self.shot("gadgets"),
                 219 => self.shot("style"),
+                // The sights and the people, on a fresh street.
+                221 => {
+                    *game = Game::new();
+                    game.mode = Mode::Playing;
+                    game.zombies.clear();
+                    game.saucers.clear();
+                    game.allies.clear();
+                    let x = 470.0;
+                    look(game, world::road_point(x, 9.0), world::road_yaw(x) + 0.12, 0.02);
+                    for (k, (dx, lane)) in [(5.0, 13.6), (7.5, 15.6), (6.5, 11.8), (11.0, 14.2), (14.0, 16.4), (9.0, 9.5)].into_iter().enumerate() {
+                        let mut q = Person::strolling(x + dx, lane);
+                        q.yaw += [2.7, 3.4, 2.2, 0.4, 2.9, 3.8][k];
+                        game.people.push(q);
+                    }
+                }
+                223 => self.shot("people"),
+                225 => {
+                    let n = game.people.len();
+                    for (k, q) in game.people[n - 6..].iter_mut().enumerate() {
+                        match k % 3 {
+                            0 => q.mood = crate::people::Mood::Dive(0.25),
+                            1 => q.scare(game.player.pos, 4.0),
+                            _ => q.hurt(Vec2::new(4.0, 1.0)),
+                        }
+                    }
+                }
+                232 => self.shot("people_run"),
+                234 => look(game, Vec2::new(334.0, -9.0), 0.62, 0.5),
+                236 => self.shot("wheel"),
+                238 => {
+                    game.player.pos = crate::sights::WHEEL_SPOT;
+                    input.interact = true;
+                }
+                240 => {
+                    (0..60 * 19).for_each(|_| game.update(&Input::default(), 1.0 / 60.0));
+                    game.player.yaw = -0.9;
+                    game.player.pitch = -0.12;
+                    game.toast = None;
+                }
+                242 => self.shot("ride"),
+                244 => {
+                    input.exit_car = true;
+                }
+                246 => {
+                    game.anim_time = 2.5; // the eye
+                    look(game, Vec2::new(714.0, 10.0), -2.08, 0.42);
+                }
+                248 => self.shot("orb"),
+                250 => {
+                    if let Some(i) = game.world.doors.iter().position(|d| d.theme == crate::interior::Theme::Sphere) {
+                        game.cleared[i] = true;
+                    }
+                    look(game, Vec2::new(677.0, 10.0), -1.57, 0.5);
+                }
+                252 => self.shot("orb_clown"),
+                254 => look(game, world::road_point(590.0, -9.0), world::road_yaw(590.0) + 0.5, 0.22),
+                256 => self.shot("facades"),
                 _ => {}
             }
         }
-        self.frame > 1200 || (self.laser_at > 0 && self.frame > self.laser_at + 240 && self.pending.is_none())
+        self.frame > 1200 || (self.laser_at > 0 && self.frame > self.laser_at + 290 && self.pending.is_none())
     }
 
     /// Called after drawing, before the buffer swap.
@@ -529,6 +588,15 @@ impl Smoke {
             platform::save_screenshot(&path);
         }
     }
+}
+
+/// Stand here, looking there, with nothing in the way of the picture.
+fn look(game: &mut Game, pos: Vec2, yaw: f32, pitch: f32) {
+    game.player.pos = pos;
+    (game.player.yaw, game.player.pitch) = (yaw, pitch);
+    game.player.vel = Vec2::ZERO;
+    game.toast = None;
+    game.zone_fade = 0.0;
 }
 
 /// Take away what would block a staged scene on the road at `x`.

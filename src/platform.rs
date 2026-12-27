@@ -391,6 +391,12 @@ pub fn draw_box(center: Vec3, size: Vec3, rot: &Mat3, color: Color, mat: Mat) {
     with_gfx(|g| g.boxy(center, size, rot, color, tex, kind));
 }
 
+/// A flat rectangle around `center` with half-sizes `u` and `v`.
+pub fn draw_panel(center: Vec3, u: Vec3, v: Vec3, color: Color, mat: Mat) {
+    let (tex, kind) = mat.parts();
+    with_gfx(|g| g.panel(center, u, v, color, tex, kind));
+}
+
 /// A smooth ellipsoid: `radii` are the half-sizes along the model axes, `rot`
 /// orients them. A cheap way to get round heads, limbs, wheels and leaves.
 pub fn draw_blob(center: Vec3, radii: Vec3, rot: &Mat3, color: Color, mat: Mat) {

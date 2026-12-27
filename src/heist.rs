@@ -23,6 +23,7 @@ pub fn loot(theme: Theme) -> (u32, f32) {
         Theme::PetShop => (400, 5.0),
         Theme::Museum => (2500, 24.0),
         Theme::Jewelry => (1400, 3.0),
+        Theme::Sphere => (900, 4.0),
     }
 }
 
@@ -321,6 +322,7 @@ pub enum Job {
     Rings,
     GoldenClown,
     Untouched,
+    Balloons,
 }
 
 /// What the jobs count during a run.
@@ -333,10 +335,11 @@ pub struct Tally {
     pub races: u32,
     pub rings: u32,
     pub hits: u32,
+    pub balloons: u32,
 }
 
 impl Job {
-    pub const ALL: [Job; 8] = [Job::QuietBank, Job::BigHaul, Job::Atms, Job::Truck, Job::Race, Job::Rings, Job::GoldenClown, Job::Untouched];
+    pub const ALL: [Job; 9] = [Job::QuietBank, Job::BigHaul, Job::Atms, Job::Truck, Job::Race, Job::Rings, Job::GoldenClown, Job::Untouched, Job::Balloons];
 
     /// What to do, and the bonus.
     pub fn label(self) -> (&'static str, u32) {
@@ -349,6 +352,7 @@ impl Job {
             Job::Rings => ("Fly a car through 3 rings", 400),
             Job::GoldenClown => ("Steal the golden clown", 1000),
             Job::Untouched => ("Escape without losing a heart", 500),
+            Job::Balloons => ("Pop 10 balloons on the big wheel", 400),
         }
     }
     /// (done, needed) with `cash` in the bag.
@@ -362,6 +366,7 @@ impl Job {
             Job::Rings => (t.rings, 3),
             Job::GoldenClown => (t.golden_clown as u32, 1),
             Job::Untouched => ((t.hits == 0) as u32, 1),
+            Job::Balloons => (t.balloons, 10),
         }
     }
     pub fn done(self, t: &Tally, cash: u32) -> bool {

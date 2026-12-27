@@ -299,6 +299,9 @@ pub(super) fn draw_street_labels(g: &Game) {
     if let Some(t) = &g.street.truck {
         tag(Vec3::from_xz(t.pos(), 4.2), cam, 120.0, if g.drive.is_some() { "RAM IT!" } else { "$$$" }, GOLD);
     }
+    if g.wheel.ride.is_none() {
+        tag(Vec3::from_xz(crate::sights::WHEEL_SPOT, 3.4), cam, 80.0, "RIDE ME! (E)", YELLOW);
+    }
     for r in g.street.races.iter().filter(|r| !r.won && r.next == 0) {
         tag(r.gates[0] + Vec3::new(0.0, 3.6, 0.0), cam, 90.0, if g.drone.active { "RACE START" } else { "DRONE RACE (Q)" }, YELLOW);
     }
