@@ -601,6 +601,12 @@ impl Game {
     /// One fixed simulation tick.
     pub fn update(&mut self, input: &Input, dt: f32) {
         self.anim_time += dt;
+        if input.graphics {
+            self.save.low_graphics ^= 1;
+            save::store(&self.save);
+            self.play(Sfx::Switch, 0.5);
+            self.say(if self.save.low_graphics == 1 { "Graphics: LOW (faster)" } else { "Graphics: HIGH" }, 2.0);
+        }
         match self.mode {
             Mode::Title => {
                 self.pick_difficulty(input);

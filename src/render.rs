@@ -12,7 +12,7 @@ use crate::config;
 use crate::cops::{Cop, CopState};
 use crate::heist::Upgrade;
 use crate::math::{Color, Mat3, Vec2, Vec3};
-use crate::platform::{self as p, Mat};
+use crate::platform::{self as p, Mat, Tex};
 use crate::player::Player;
 use crate::ufo::{self, Kind, Ufo};
 use crate::activity::{self as act, Activity, Phase, St};
@@ -34,7 +34,7 @@ const LIME: Color = Color::rgb(0.55, 0.92, 0.18);
 
 pub fn draw(game: &Game) {
     let cam = game.camera();
-    p::begin_3d(SKY, cam.pos, cam.yaw, cam.pitch, cam.roll, cam.fov);
+    p::begin_3d(SKY, cam.pos, cam.yaw, cam.pitch, cam.roll, cam.fov, game.interior.is_some(), game.save.low_graphics == 1);
     let t = game.anim_time;
 
     draw_sky(cam.pos);
@@ -106,16 +106,21 @@ pub fn draw(game: &Game) {
     }
     for z in &game.zombies {
         if (z.pos.x - cam.pos.x).abs() < 300.0 {
+            p::draw_shadow(Vec3::from_xz(z.pos, 0.0), z.yaw, 0.75, 0.65);
             draw_zombie(z);
         }
     }
     for a in &game.allies {
         if (a.pos.x - cam.pos.x).abs() < 300.0 {
+            if a.y < 1.0 {
+                p::draw_shadow(Vec3::from_xz(a.pos, 0.0), a.yaw, 0.7, 0.65);
+            }
             draw_ally(a, t);
         }
     }
     for c in &game.cops {
         if (c.pos.x - cam.pos.x).abs() < 300.0 {
+            p::draw_shadow(Vec3::from_xz(c.pos, 0.0), c.yaw, 0.75, 0.7);
             // From the drone, only the cops that matter: close by, tagged or alarmed.
             let near = c.pos.dist(game.drone.pos.xz()) < 45.0 || c.tagged > 0.0 || c.state != CopState::Patrol;
             draw_cop(c, if game.drone.active { near } else { game.wanted.stars > 0 }, t);
@@ -152,6 +157,7 @@ pub fn draw(game: &Game) {
     }
     draw_laser_burst(game);
     if !matches!(game.mode, Mode::Title | Mode::Shop) {
+        p::begin_hands();
         if game.drone.active {
             draw_viewmodel_drone(game, &cam);
         } else if game.flying {
@@ -172,7 +178,7 @@ pub fn draw(game: &Game) {
         Mode::Playing => draw_hud(game),
         Mode::Paused => {
             draw_hud(game);
-            draw_pause();
+            draw_pause(game);
         }
         Mode::GameOver => {
             draw_hud(game);
@@ -186,6 +192,10 @@ pub fn draw(game: &Game) {
 
 /// Thin glowing box between two points (bullet tracer).
 fn beam(a: Vec3, b: Vec3, thick: f32, color: Color) {
+    bar(a, b, thick, color, Mat::Glow);
+}
+
+fn bar(a: Vec3, b: Vec3, thick: f32, color: Color, mat: Mat) {
     let d = b - a;
     let len = d.len();
     if len < 1e-3 {
@@ -195,7 +205,7 @@ fn beam(a: Vec3, b: Vec3, thick: f32, color: Color) {
     let right = dir.cross(Y).norm();
     let up = right.cross(dir);
     let m = Mat3 { x: dir, y: up, z: right };
-    p::draw_box((a + b) * 0.5, Vec3::new(len, thick, thick), &m, color, Mat::Glow);
+    p::draw_box((a + b) * 0.5, Vec3::new(len, thick, thick), &m, color, mat);
 }
 
 fn pulse(t: f32, speed: f32, phase: f32) -> f32 {
@@ -292,6 +302,7 @@ fn draw_doors(g: &Game, cam: Vec3, t: f32) {
         let at = Vec3::new(d.pos.x, 0.0, d.pos.y);
         draw_arch(at, &m, col, t, 5.0, 5.0);
         p::draw_box(at + n * 1.8, Vec3::new(4.6, 0.04, 3.0), &m, col.scale(0.6), Mat::Glow);
+        p::add_light(at + n * 2.0 + Y * 3.0, 11.0, col.scale(0.9));
         let k = 0.55 + 0.35 * pulse(t, 2.0, i as f32);
         p::draw_aabb(at + Y * 34.0, Vec3::new(0.5, 56.0, 0.5), col.scale(k), Mat::Glow);
     }
@@ -302,7 +313,14 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
     let c = Vec3::new(it.centre.x, 0.0, it.centre.y);
     let (hx, hz, h) = (it.half.x, it.half.y, it.height);
     let col = neon(it.theme.neon());
-    let dark = Color::rgb(0.07, 0.05, 0.12);
+    // Walls in the building's own colour.
+    let (wall, skin) = match it.theme {
+        Theme::Club | Theme::SkatePark | Theme::Coffee => (Color::rgb(0.36, 0.20, 0.18), Tex::Brick),
+        Theme::Bank | Theme::Museum | Theme::Jewelry | Theme::Chapel => (Color::rgb(0.42, 0.38, 0.40), Tex::Marble),
+        Theme::Haunted => (Color::rgb(0.16, 0.13, 0.11), Tex::Wood),
+        _ => (Color::rgb(0.20, 0.15, 0.28).lerp(col, 0.12), Tex::Concrete),
+    };
+    let dark = Color::rgb(0.12, 0.10, 0.17);
     // Floor.
     match it.theme {
         Theme::Casino => {
@@ -310,25 +328,25 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
             let open = matches!(activity.map(|a| &a.st), None | Some(St::Heist { alarm: Some(_), .. }));
             let v = c + Vec3::new(hx, 3.0, 0.0);
             let steel = Color::rgb(0.6, 0.63, 0.7);
-            p::draw_blob(v, Vec3::new(0.3, 3.0, 3.0), &Mat3::IDENTITY, if open { Color::rgb(0.05, 0.04, 0.02) } else { steel.scale(0.6) }, Mat::Lit);
+            p::draw_blob(v, Vec3::new(0.3, 3.0, 3.0), &Mat3::IDENTITY, if open { Color::rgb(0.05, 0.04, 0.02) } else { steel.scale(0.6) }, Mat::Of(Tex::Metal));
             if open {
                 p::draw_ball(v - Vec3::new(0.3, 1.8, 0.0), 0.7, YELLOW);
             }
             let (dz, dx) = if open { (3.4, -2.4) } else { (0.0, -0.3) };
             let turn = if open { Mat3::from_yaw(1.2) } else { Mat3::IDENTITY };
-            p::draw_blob(v + Vec3::new(dx, 0.0, dz), Vec3::new(0.3, 2.6, 2.6), &turn, steel, Mat::Lit);
+            p::draw_blob(v + Vec3::new(dx, 0.0, dz), Vec3::new(0.3, 2.6, 2.6), &turn, steel, Mat::Of(Tex::Metal));
             p::draw_blob(v + Vec3::new(dx - 0.3, 0.0, dz), Vec3::new(0.2, 0.8, 0.8), &turn, YELLOW, Mat::Lit);
             let (nx, nz) = ((hx / 3.0) as i32, (hz / 3.0) as i32);
             for ix in 0..nx * 2 {
                 for iz in 0..nz * 2 {
                     let a = (ix + iz) % 2 == 0;
                     let carpet = if a { Color::rgb(0.45, 0.07, 0.18) } else { Color::rgb(0.30, 0.04, 0.12) };
-                    p::draw_aabb(c + Vec3::new(-hx + 1.5 + ix as f32 * 3.0, -0.05, -hz + 1.5 + iz as f32 * 3.0), Vec3::new(3.0, 0.1, 3.0), carpet, Mat::Lit);
+                    p::draw_aabb(c + Vec3::new(-hx + 1.5 + ix as f32 * 3.0, -0.05, -hz + 1.5 + iz as f32 * 3.0), Vec3::new(3.0, 0.1, 3.0), carpet, Mat::Of(Tex::Carpet));
                 }
             }
         }
         Theme::Club => {
-            p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.05, 0.03, 0.09), Mat::Lit);
+            p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.12, 0.10, 0.16), Mat::Of(Tex::Marble));
             // Pulsing dance floor (dimmer while the dance-off is on, so the lit tile stands out).
             let dim = if activity.is_some_and(|a| a.phase == Phase::Play) { 0.55 } else { 1.0 };
             for ix in 0..act::DANCE_NX {
@@ -347,18 +365,18 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
             let mut k = 0;
             while z < hz {
                 let col = if k % 2 == 0 { Color::rgb(0.36, 0.22, 0.12) } else { Color::rgb(0.30, 0.18, 0.10) };
-                p::draw_aabb(c + Vec3::new(0.0, -0.05, z + 1.0), Vec3::new(hx * 2.0, 0.1, 2.0), col, Mat::Lit);
+                p::draw_aabb(c + Vec3::new(0.0, -0.05, z + 1.0), Vec3::new(hx * 2.0, 0.1, 2.0), col, Mat::Of(Tex::Wood));
                 z += 2.0;
                 k += 1;
             }
         }
         Theme::Bowling => {
-            p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.08, 0.05, 0.16), Mat::Lit);
+            p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.20, 0.12, 0.34), Mat::Of(Tex::Carpet));
             let fx = interior::FOUL_X;
             let len = hx - fx;
             let lane = |z: f32, ours: bool| {
                 let wood = if ours { Color::rgb(0.75, 0.55, 0.3) } else { Color::rgb(0.55, 0.4, 0.22) };
-                p::draw_aabb(c + Vec3::new(fx + len * 0.5, 0.0, z), Vec3::new(len, 0.06, interior::LANE_HALF * 2.0), wood, Mat::Lit);
+                p::draw_aabb(c + Vec3::new(fx + len * 0.5, 0.0, z), Vec3::new(len, 0.06, interior::LANE_HALF * 2.0), wood, Mat::Of(Tex::Wood));
                 for s in [-1.0f32, 1.0] {
                     p::draw_aabb(c + Vec3::new(fx + len * 0.5, -0.02, z + s * (interior::LANE_HALF + 0.35)), Vec3::new(len, 0.04, 0.7), Color::rgb(0.05, 0.05, 0.08), Mat::Lit);
                 }
@@ -383,13 +401,13 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
             p::draw_aabb(c + Vec3::new(hx - 1.5, 2.5, 0.0), Vec3::new(0.3, 3.0, hz * 2.0), Color::rgb(0.03, 0.02, 0.06), Mat::Lit);
             p::draw_aabb(c + Vec3::new(hx - 1.6, 4.1, 0.0), Vec3::new(0.2, 0.3, hz * 2.0), col.scale(0.8 + 0.2 * pulse(t, 3.0, 0.0)), Mat::Glow);
         }
-        Theme::SkatePark => checker(c, hx, hz, 4.0, Color::rgb(0.36, 0.36, 0.4), Color::rgb(0.32, 0.32, 0.36)),
+        Theme::SkatePark => checker(c, hx, hz, 4.0, Color::rgb(0.36, 0.36, 0.4), Color::rgb(0.32, 0.32, 0.36), Tex::Concrete),
         Theme::Bank => {
-            checker(c, hx, hz, 3.0, Color::rgb(0.75, 0.74, 0.7), Color::rgb(0.55, 0.53, 0.5));
+            checker(c, hx, hz, 3.0, Color::rgb(0.75, 0.74, 0.7), Color::rgb(0.55, 0.53, 0.5), Tex::Marble);
             // The vault door in the east wall.
             let m = Mat3 { x: Vec3::new(0.0, 0.0, 1.0), y: Y, z: Vec3::new(-1.0, 0.0, 0.0) };
             let vc = c + Vec3::new(hx - 0.1, 4.0, 0.0);
-            p::draw_box(vc, Vec3::new(7.5, 7.5, 0.3), &m, Color::rgb(0.6, 0.6, 0.65), Mat::Lit);
+            p::draw_box(vc, Vec3::new(7.5, 7.5, 0.3), &m, Color::rgb(0.6, 0.6, 0.65), Mat::Of(Tex::Metal));
             p::draw_blob(vc + Vec3::new(-0.3, 0.0, 0.0), Vec3::new(0.3, 3.2, 3.2), &Mat3::IDENTITY, Color::rgb(0.75, 0.7, 0.45), Mat::Lit);
             p::draw_blob(vc + Vec3::new(-0.6, 0.0, 0.0), Vec3::new(0.3, 1.0, 1.0), &Mat3::IDENTITY, Color::rgb(0.4, 0.4, 0.45), Mat::Lit);
             let spin = Mat3::rot_x(t * 0.8);
@@ -399,9 +417,9 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
             }
             p::draw_aabb(c + Vec3::new(act::VAULT_X + 0.5, 0.03, 0.0), Vec3::new(0.3, 0.04, hz * 2.0), neon(4).scale(0.6 + 0.4 * pulse(t, 4.0, 0.0)), Mat::Glow);
         }
-        Theme::Donut => checker(c, hx, hz, 2.0, Color::rgb(0.95, 0.55, 0.7), Color::rgb(0.95, 0.92, 0.9)),
+        Theme::Donut => checker(c, hx, hz, 2.0, Color::rgb(0.95, 0.55, 0.7), Color::rgb(0.95, 0.92, 0.9), Tex::Marble),
         Theme::Chapel => {
-            checker(c, hx, hz, 3.0, Color::rgb(0.85, 0.82, 0.86), Color::rgb(0.75, 0.72, 0.8));
+            checker(c, hx, hz, 3.0, Color::rgb(0.85, 0.82, 0.86), Color::rgb(0.75, 0.72, 0.8), Tex::Marble);
             p::draw_aabb(c + Vec3::new(-1.0, 0.01, 0.0), Vec3::new(hx * 2.0 - 6.0, 0.04, 3.0), Color::rgb(0.7, 0.05, 0.12), Mat::Lit);
             // Hearts window behind the altar.
             for (dz, dy) in [(-0.7f32, 0.0f32), (0.7, 0.0), (0.0, -0.9)] {
@@ -415,9 +433,9 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
                 draw_bell(act::bell_pos(k), k, flash[k], t);
             }
         }
-        Theme::Balloon => checker(c, hx, hz, 2.5, Color::rgb(0.55, 0.85, 0.95), Color::rgb(0.95, 0.95, 0.75)),
+        Theme::Balloon => checker(c, hx, hz, 2.5, Color::rgb(0.55, 0.85, 0.95), Color::rgb(0.95, 0.95, 0.75), Tex::Wood),
         Theme::Haunted => {
-            checker(c, hx, hz, 3.0, Color::rgb(0.08, 0.12, 0.07), Color::rgb(0.06, 0.09, 0.05));
+            checker(c, hx, hz, 3.0, Color::rgb(0.08, 0.12, 0.07), Color::rgb(0.06, 0.09, 0.05), Tex::Wood);
             // Ghostly mist puffs drifting along the floor.
             for k in 0..10 {
                 let x = -hx + ((t * 0.8 + k as f32 * 6.3) % (hx * 2.0));
@@ -425,15 +443,15 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
                 p::draw_blob(c + Vec3::new(x, 0.3, z), Vec3::new(2.2, 0.35, 1.4), &Mat3::IDENTITY, Color::rgb(0.25, 0.4, 0.3), Mat::Glow);
             }
         }
-        Theme::PetShop => checker(c, hx, hz, 2.0, Color::rgb(0.55, 0.75, 0.3), Color::rgb(0.85, 0.75, 0.35)),
+        Theme::PetShop => checker(c, hx, hz, 2.0, Color::rgb(0.55, 0.75, 0.3), Color::rgb(0.85, 0.75, 0.35), Tex::Concrete),
         Theme::Museum => {
-            checker(c, hx, hz, 4.0, Color::rgb(0.62, 0.58, 0.52), Color::rgb(0.5, 0.45, 0.4));
+            checker(c, hx, hz, 4.0, Color::rgb(0.62, 0.58, 0.52), Color::rgb(0.5, 0.45, 0.4), Tex::Marble);
             let gone = !matches!(activity.map(|a| &a.st), Some(St::Museum { got: false, .. }));
             street::draw_statue(c + Vec3::from_xz(interior::STATUE, 0.0), gone, t);
         }
-        Theme::Jewelry => checker(c, hx, hz, 2.0, Color::rgb(0.2, 0.28, 0.42), Color::rgb(0.85, 0.88, 0.95)),
+        Theme::Jewelry => checker(c, hx, hz, 2.0, Color::rgb(0.2, 0.28, 0.42), Color::rgb(0.85, 0.88, 0.95), Tex::Marble),
         Theme::Arcade => {
-            p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.04, 0.03, 0.10), Mat::Lit);
+            p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.14, 0.10, 0.30), Mat::Of(Tex::Carpet));
             // Shooting-gallery rails and a striped backdrop.
             for r in 0..3 {
                 p::draw_aabb(c + Vec3::new(act::RAIL_X[r], act::RAIL_Y[r] - 1.05, 0.0), Vec3::new(0.25, 0.25, act::RAIL_Z * 2.0 + 2.0), neon(r + 1), Mat::Glow);
@@ -458,7 +476,7 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
     }
     // Walls with neon trim at the base and the top.
     for (dx, dz, sx, sz) in [(-hx - 0.5, 0.0, 1.0, hz * 2.0 + 2.0), (hx + 0.5, 0.0, 1.0, hz * 2.0 + 2.0), (0.0, -hz - 0.5, hx * 2.0 + 2.0, 1.0), (0.0, hz + 0.5, hx * 2.0 + 2.0, 1.0)] {
-        p::draw_aabb(c + Vec3::new(dx, h * 0.5, dz), Vec3::new(sx, h, sz), dark, Mat::Lit);
+        p::draw_aabb(c + Vec3::new(dx, h * 0.5, dz), Vec3::new(sx, h, sz), wall, Mat::Of(skin));
     }
     let trim = col.scale(0.75 + 0.25 * pulse(t, 2.0, 0.0));
     for y in [0.35, h - 0.6] {
@@ -468,13 +486,17 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
         p::draw_aabb(c + Vec3::new(0.0, y, hz - 0.05), Vec3::new(hx * 2.0, 0.25, 0.1), trim, Mat::Glow);
     }
     // Ceiling and light strips.
-    p::draw_aabb(c + Vec3::new(0.0, h + 0.5, 0.0), Vec3::new(hx * 2.0 + 2.0, 1.0, hz * 2.0 + 2.0), dark, Mat::Lit);
+    p::draw_aabb(c + Vec3::new(0.0, h + 0.5, 0.0), Vec3::new(hx * 2.0 + 2.0, 1.0, hz * 2.0 + 2.0), dark, Mat::Of(Tex::Concrete));
     for iz in [-1.0f32, 0.0, 1.0] {
         let mut x = -hx + 6.0;
         let mut k = 0.0;
         while x < hx {
             let on = 0.6 + 0.4 * (t * 2.0 + k + iz).sin();
             p::draw_aabb(c + Vec3::new(x, h - 0.05, iz * hz * 0.55), Vec3::new(3.0, 0.1, 0.5), neon(it.theme.neon() + (k as usize % 2) * 2).scale(on), Mat::Glow);
+            if (k as usize).is_multiple_of(2) {
+                let warm = Color::rgb(1.0, 0.86, 0.68);
+                p::add_light(c + Vec3::new(x, h * 0.62, iz * hz * 0.55), h * 1.5, warm.lerp(neon(it.theme.neon()), 0.35).scale(if it.theme == Theme::Haunted { 0.3 } else { 0.62 }));
+            }
             x += 8.0;
             k += 1.0;
         }
@@ -497,24 +519,24 @@ fn draw_furniture(f: &crate::interior::Furn, ceiling: f32, t: f32) {
     let body = Color::rgb(0.14, 0.12, 0.2);
     match f.kind {
         FurnKind::Slot => {
-            put(Vec3::new(0.0, 0.95, 0.0), Vec3::new(0.9, 1.9, 1.5), body.lerp(nc, 0.25), Mat::Lit);
+            put(Vec3::new(0.0, 0.95, 0.0), Vec3::new(0.9, 1.9, 1.5), body.lerp(nc, 0.25), Mat::Of(Tex::Paint));
             let flick = 0.5 + 0.5 * (t * (3.0 + (f.col % 5) as f32) + f.col as f32 * 2.1).sin();
             put(Vec3::new(0.46, 1.4, 0.0), Vec3::new(0.08, 0.6, 1.1), neon(f.col + 1).scale(0.4 + 0.6 * flick), Mat::Glow);
             put(Vec3::new(0.0, 2.05, 0.0), Vec3::new(0.7, 0.25, 1.5), nc, Mat::Glow);
             put(Vec3::new(0.46, 0.8, 0.0), Vec3::new(0.08, 0.2, 0.5), Color::rgb(0.95, 0.85, 0.3), Mat::Glow);
         }
         FurnKind::Table => {
-            put(Vec3::new(0.0, 0.45, 0.0), Vec3::new(2.2, 0.9, 2.2), Color::rgb(0.08, 0.45, 0.22), Mat::Lit);
+            put(Vec3::new(0.0, 0.45, 0.0), Vec3::new(2.2, 0.9, 2.2), Color::rgb(0.08, 0.45, 0.22), Mat::Of(Tex::Carpet));
             put(Vec3::new(0.0, 0.92, 0.0), Vec3::new(2.4, 0.08, 2.4), nc, Mat::Glow);
         }
         FurnKind::Pillar => {
-            put(Vec3::new(0.0, ceiling * 0.5, 0.0), Vec3::new(1.2, ceiling, 1.2), body, Mat::Lit);
+            put(Vec3::new(0.0, ceiling * 0.5, 0.0), Vec3::new(1.2, ceiling, 1.2), body, Mat::Of(Tex::Marble));
             for y in [1.2, ceiling - 1.4] {
                 put(Vec3::new(0.0, y, 0.0), Vec3::new(1.35, 0.25, 1.35), nc.scale(0.7 + 0.3 * pulse(t, 2.5, f.pos.x)), Mat::Glow);
             }
         }
         FurnKind::Bar => {
-            put(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.8, 1.2, 20.0), Color::rgb(0.22, 0.1, 0.08), Mat::Lit);
+            put(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.8, 1.2, 20.0), Color::rgb(0.22, 0.1, 0.08), Mat::Of(Tex::Wood));
             put(Vec3::new(0.45, 1.22, 0.0), Vec3::new(0.2, 0.06, 20.0), nc, Mat::Glow);
             for k in 0..8 {
                 let z = -8.75 + k as f32 * 2.5;
@@ -522,7 +544,7 @@ fn draw_furniture(f: &crate::interior::Furn, ceiling: f32, t: f32) {
             }
         }
         FurnKind::Booth => {
-            put(Vec3::new(0.0, 0.65, 0.0), Vec3::new(3.0, 1.3, 6.0), body, Mat::Lit);
+            put(Vec3::new(0.0, 0.65, 0.0), Vec3::new(3.0, 1.3, 6.0), body, Mat::Of(Tex::Paint));
             put(Vec3::new(0.0, 1.35, 0.0), Vec3::new(2.8, 0.1, 5.8), nc.scale(0.8), Mat::Glow);
             for k in 0..6 {
                 put(Vec3::new(0.0, 1.5 + 0.9 * (0.5 + 0.5 * (t * 6.0 + k as f32).sin()), -2.5 + k as f32), Vec3::new(0.3, 1.0, 0.5), neon(k).scale(0.9), Mat::Glow);
@@ -535,11 +557,11 @@ fn draw_furniture(f: &crate::interior::Furn, ceiling: f32, t: f32) {
             put(Vec3::new(0.72, 1.9, 0.0), Vec3::new(0.06, 0.5, 0.5), nc.scale(0.6), Mat::Glow);
         }
         FurnKind::Sofa => {
-            put(Vec3::new(0.0, 0.3, 0.0), Vec3::new(1.1, 0.6, 2.6), nc.scale(0.45), Mat::Lit);
-            put(Vec3::new(-0.45, 0.8, 0.0), Vec3::new(0.25, 0.9, 2.6), nc.scale(0.35), Mat::Lit);
+            put(Vec3::new(0.0, 0.3, 0.0), Vec3::new(1.1, 0.6, 2.6), nc.scale(0.45), Mat::Of(Tex::Carpet));
+            put(Vec3::new(-0.45, 0.8, 0.0), Vec3::new(0.25, 0.9, 2.6), nc.scale(0.35), Mat::Of(Tex::Carpet));
         }
         FurnKind::Cabinet => {
-            put(Vec3::new(0.0, 0.95, 0.0), Vec3::new(0.9, 1.9, 1.0), Color::rgb(0.08, 0.07, 0.14).lerp(nc, 0.2), Mat::Lit);
+            put(Vec3::new(0.0, 0.95, 0.0), Vec3::new(0.9, 1.9, 1.0), Color::rgb(0.08, 0.07, 0.14).lerp(nc, 0.2), Mat::Of(Tex::Paint));
             let flick = 0.5 + 0.5 * (t * (2.0 + (f.col % 4) as f32) + f.col as f32 * 1.7).sin();
             put(Vec3::new(0.46, 1.25, 0.0), Vec3::new(0.08, 0.7, 0.75), neon(f.col + 2).scale(0.35 + 0.65 * flick), Mat::Glow);
             put(Vec3::new(0.2, 0.85, 0.0), Vec3::new(0.5, 0.08, 0.9), nc.scale(0.6), Mat::Glow);
@@ -550,24 +572,24 @@ fn draw_furniture(f: &crate::interior::Furn, ceiling: f32, t: f32) {
             let (hx, hz) = (f.half.x, f.half.y);
             let mut z = -hz + 0.2;
             while z < hz {
-                put(Vec3::new(0.0, 0.5, z), Vec3::new(0.15, 1.0, 0.15), body, Mat::Lit);
+                put(Vec3::new(0.0, 0.5, z), Vec3::new(0.15, 1.0, 0.15), body, Mat::Of(Tex::Metal));
                 z += 3.0;
             }
-            put(Vec3::new(0.0, 0.98, 0.0), Vec3::new(hx * 2.0, 0.14, hz * 2.0), Color::rgb(0.2, 0.18, 0.28), Mat::Lit);
+            put(Vec3::new(0.0, 0.98, 0.0), Vec3::new(hx * 2.0, 0.14, hz * 2.0), Color::rgb(0.2, 0.18, 0.28), Mat::Of(Tex::Metal));
             put(Vec3::new(0.0, 1.07, 0.0), Vec3::new(hx * 1.2, 0.04, hz * 2.0), nc, Mat::Glow);
         }
         FurnKind::Counter => {
             let (hx, hz) = (f.half.x, f.half.y);
-            put(Vec3::new(0.0, 0.55, 0.0), Vec3::new(hx * 2.0, 1.1, hz * 2.0), Color::rgb(0.45, 0.28, 0.15), Mat::Lit);
-            put(Vec3::new(0.0, 1.12, 0.0), Vec3::new(hx * 2.0 + 0.2, 0.06, hz * 2.0 + 0.2), Color::rgb(0.9, 0.88, 0.85), Mat::Lit);
+            put(Vec3::new(0.0, 0.55, 0.0), Vec3::new(hx * 2.0, 1.1, hz * 2.0), Color::rgb(0.45, 0.28, 0.15), Mat::Of(Tex::Wood));
+            put(Vec3::new(0.0, 1.12, 0.0), Vec3::new(hx * 2.0 + 0.2, 0.06, hz * 2.0 + 0.2), Color::rgb(0.9, 0.88, 0.85), Mat::Of(Tex::Wood));
             put(Vec3::new(hx + 0.02, 0.6, 0.0), Vec3::new(0.04, 0.12, hz * 2.0), nc, Mat::Glow);
-            put(Vec3::new(0.0, 1.35, hz - 0.5), Vec3::new(0.5, 0.4, 0.5), Color::rgb(0.2, 0.2, 0.25), Mat::Lit);
+            put(Vec3::new(0.0, 1.35, hz - 0.5), Vec3::new(0.5, 0.4, 0.5), Color::rgb(0.2, 0.2, 0.25), Mat::Of(Tex::Wood));
         }
         FurnKind::Machine => {
             let col = station_color(f.col);
-            put(Vec3::new(0.0, 0.95, 0.0), Vec3::new(1.2, 1.9, 2.2), Color::rgb(0.6, 0.6, 0.65), Mat::Lit);
+            put(Vec3::new(0.0, 0.95, 0.0), Vec3::new(1.2, 1.9, 2.2), Color::rgb(0.6, 0.6, 0.65), Mat::Of(Tex::Metal));
             put(Vec3::new(0.62, 1.3, 0.0), Vec3::new(0.06, 0.8, 1.6), col, Mat::Glow);
-            put(Vec3::new(0.7, 0.75, 0.0), Vec3::new(0.3, 0.1, 0.8), Color::rgb(0.15, 0.15, 0.18), Mat::Lit);
+            put(Vec3::new(0.7, 0.75, 0.0), Vec3::new(0.3, 0.1, 0.8), Color::rgb(0.15, 0.15, 0.18), Mat::Of(Tex::Metal));
             put(Vec3::new(0.0, 2.05, 0.0), Vec3::new(1.0, 0.3, 2.0), col.scale(0.8), Mat::Glow);
         }
         FurnKind::QuarterPipe => {
@@ -576,13 +598,13 @@ fn draw_furniture(f: &crate::interior::Furn, ceiling: f32, t: f32) {
             let len = 3.4;
             let tilt = m.mul(&Mat3::rot_z(-ang));
             let mid = Vec3::new(-0.0, len * 0.5 * ang.sin(), 0.0);
-            p::draw_box(base + m.mul_vec(mid), Vec3::new(len, 0.2, hz * 2.0), &tilt, Color::rgb(0.5, 0.5, 0.55), Mat::Lit);
-            put(Vec3::new(-1.3, 1.2, 0.0), Vec3::new(0.6, 2.4, hz * 2.0), Color::rgb(0.25, 0.25, 0.3), Mat::Lit);
+            p::draw_box(base + m.mul_vec(mid), Vec3::new(len, 0.2, hz * 2.0), &tilt, Color::rgb(0.5, 0.5, 0.55), Mat::Of(Tex::Wood));
+            put(Vec3::new(-1.3, 1.2, 0.0), Vec3::new(0.6, 2.4, hz * 2.0), Color::rgb(0.25, 0.25, 0.3), Mat::Of(Tex::Wood));
             put(Vec3::new(-1.2, 2.45, 0.0), Vec3::new(0.18, 0.18, hz * 2.0), nc, Mat::Glow);
         }
         FurnKind::FunBox => {
             let (hx, hz) = (f.half.x, f.half.y);
-            put(Vec3::new(0.0, 0.4, 0.0), Vec3::new(hx * 2.0, 0.8, hz * 2.0), Color::rgb(0.3, 0.28, 0.34), Mat::Lit);
+            put(Vec3::new(0.0, 0.4, 0.0), Vec3::new(hx * 2.0, 0.8, hz * 2.0), Color::rgb(0.3, 0.28, 0.34), Mat::Of(Tex::Concrete));
             for s in [-1.0f32, 1.0] {
                 put(Vec3::new(s * hx, 0.82, 0.0), Vec3::new(0.08, 0.08, hz * 2.0), nc, Mat::Glow);
                 put(Vec3::new(0.0, 0.82, s * hz), Vec3::new(hx * 2.0, 0.08, 0.08), nc, Mat::Glow);
@@ -591,49 +613,49 @@ fn draw_furniture(f: &crate::interior::Furn, ceiling: f32, t: f32) {
         FurnKind::Pew => {
             let hz = f.half.y;
             let wood = Color::rgb(0.45, 0.25, 0.12);
-            put(Vec3::new(0.0, 0.45, 0.0), Vec3::new(0.7, 0.12, hz * 2.0), wood, Mat::Lit);
-            put(Vec3::new(-0.3, 0.75, 0.0), Vec3::new(0.12, 0.6, hz * 2.0), wood, Mat::Lit);
+            put(Vec3::new(0.0, 0.45, 0.0), Vec3::new(0.7, 0.12, hz * 2.0), wood, Mat::Of(Tex::Wood));
+            put(Vec3::new(-0.3, 0.75, 0.0), Vec3::new(0.12, 0.6, hz * 2.0), wood, Mat::Of(Tex::Wood));
             for s in [-1.0f32, 1.0] {
-                put(Vec3::new(0.0, 0.25, s * (hz - 0.1)), Vec3::new(0.7, 0.5, 0.12), wood.scale(0.8), Mat::Lit);
-                put(Vec3::new(-0.3, 1.1, s * (hz - 0.1)), Vec3::new(0.2, 0.2, 0.2), WHITE, Mat::Lit);
+                put(Vec3::new(0.0, 0.25, s * (hz - 0.1)), Vec3::new(0.7, 0.5, 0.12), wood.scale(0.8), Mat::Of(Tex::Wood));
+                put(Vec3::new(-0.3, 1.1, s * (hz - 0.1)), Vec3::new(0.2, 0.2, 0.2), WHITE, Mat::Of(Tex::Wood));
             }
         }
         FurnKind::Altar => {
-            put(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.6, 1.2, 5.0), WHITE, Mat::Lit);
+            put(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.6, 1.2, 5.0), WHITE, Mat::Of(Tex::Marble));
             put(Vec3::new(0.0, 1.22, 0.0), Vec3::new(1.7, 0.06, 5.1), Color::rgb(0.95, 0.8, 0.3), Mat::Glow);
             for z in [-2.0f32, -1.0, 1.0, 2.0] {
-                put(Vec3::new(0.0, 1.5, z), Vec3::new(0.12, 0.5, 0.12), WHITE, Mat::Lit);
+                put(Vec3::new(0.0, 1.5, z), Vec3::new(0.12, 0.5, 0.12), WHITE, Mat::Of(Tex::Marble));
                 put(Vec3::new(0.0, 1.85 + 0.03 * (t * 9.0 + z).sin(), z), Vec3::new(0.08, 0.16, 0.08), Color::rgb(1.0, 0.7, 0.2), Mat::Glow);
             }
         }
         FurnKind::Desk => {
-            put(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.2, 1.2, 5.0), Color::rgb(0.3, 0.18, 0.1), Mat::Lit);
+            put(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.2, 1.2, 5.0), Color::rgb(0.3, 0.18, 0.1), Mat::Of(Tex::Wood));
             put(Vec3::new(0.0, 1.22, 0.0), Vec3::new(1.25, 0.05, 5.05), nc, Mat::Glow);
             put(Vec3::new(-0.2, 1.55, 1.2), Vec3::new(0.1, 0.5, 0.8), neon(4).scale(0.7), Mat::Glow);
         }
         FurnKind::Display => {
             let hz = f.half.y;
-            put(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.2, 1.0, hz * 2.0), Color::rgb(0.25, 0.2, 0.3), Mat::Lit);
+            put(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.2, 1.0, hz * 2.0), Color::rgb(0.25, 0.2, 0.3), Mat::Of(Tex::Wood));
             put(Vec3::new(0.0, 1.28, 0.0), Vec3::new(1.2, 0.05, hz * 2.0), Color::rgb(0.6, 0.9, 1.0).scale(0.7), Mat::Glow);
             let mut z = -hz + 0.6;
             let mut k = f.col;
             while z < hz {
-                put(Vec3::new(0.0, 1.1, z), Vec3::new(0.5, 0.3, 0.5), neon(k).lerp(WHITE, 0.2), Mat::Lit);
+                put(Vec3::new(0.0, 1.1, z), Vec3::new(0.5, 0.3, 0.5), neon(k).lerp(WHITE, 0.2), Mat::Of(Tex::Wood));
                 z += 1.0;
                 k += 1;
             }
         }
         FurnKind::Coffin => {
-            put(Vec3::new(0.0, 0.35, 0.0), Vec3::new(2.2, 0.7, 1.0), Color::rgb(0.25, 0.13, 0.08), Mat::Lit);
-            put(Vec3::new(0.15, 0.75, 0.05), Vec3::new(2.0, 0.08, 0.9), Color::rgb(0.32, 0.17, 0.1), Mat::Lit);
+            put(Vec3::new(0.0, 0.35, 0.0), Vec3::new(2.2, 0.7, 1.0), Color::rgb(0.25, 0.13, 0.08), Mat::Of(Tex::Wood));
+            put(Vec3::new(0.15, 0.75, 0.05), Vec3::new(2.0, 0.08, 0.9), Color::rgb(0.32, 0.17, 0.1), Mat::Of(Tex::Wood));
             put(Vec3::new(0.4, 0.8, 0.05), Vec3::new(0.7, 0.03, 0.12), nc.scale(0.6 + 0.4 * pulse(t, 5.0, f.pos.x)), Mat::Glow);
             put(Vec3::new(0.7, 0.8, 0.05), Vec3::new(0.12, 0.03, 0.4), nc.scale(0.6 + 0.4 * pulse(t, 5.0, f.pos.x)), Mat::Glow);
         }
         FurnKind::Tomb => {
-            put(Vec3::new(0.0, 0.65, 0.0), Vec3::new(0.4, 1.3, 1.2), Color::rgb(0.45, 0.45, 0.5), Mat::Lit);
-            p::draw_blob(base + m.mul_vec(Vec3::new(0.0, 1.3, 0.0)), Vec3::new(0.2, 0.3, 0.6), &m, Color::rgb(0.45, 0.45, 0.5), Mat::Lit);
-            put(Vec3::new(0.21, 0.9, 0.0), Vec3::new(0.02, 0.4, 0.1), Color::rgb(0.2, 0.2, 0.25), Mat::Lit);
-            put(Vec3::new(0.21, 1.0, 0.0), Vec3::new(0.02, 0.1, 0.4), Color::rgb(0.2, 0.2, 0.25), Mat::Lit);
+            put(Vec3::new(0.0, 0.65, 0.0), Vec3::new(0.4, 1.3, 1.2), Color::rgb(0.45, 0.45, 0.5), Mat::Of(Tex::Concrete));
+            p::draw_blob(base + m.mul_vec(Vec3::new(0.0, 1.3, 0.0)), Vec3::new(0.2, 0.3, 0.6), &m, Color::rgb(0.45, 0.45, 0.5), Mat::Of(Tex::Concrete));
+            put(Vec3::new(0.21, 0.9, 0.0), Vec3::new(0.02, 0.4, 0.1), Color::rgb(0.2, 0.2, 0.25), Mat::Of(Tex::Concrete));
+            put(Vec3::new(0.21, 1.0, 0.0), Vec3::new(0.02, 0.1, 0.4), Color::rgb(0.2, 0.2, 0.25), Mat::Of(Tex::Concrete));
         }
         FurnKind::Cage => {
             for (x, z) in [(-0.7f32, -0.7f32), (-0.7, 0.7), (0.7, -0.7), (0.7, 0.7)] {
@@ -650,12 +672,12 @@ fn draw_furniture(f: &crate::interior::Furn, ceiling: f32, t: f32) {
 }
 
 /// A floor of alternating tiles.
-fn checker(c: Vec3, hx: f32, hz: f32, tile: f32, a: Color, b: Color) {
+fn checker(c: Vec3, hx: f32, hz: f32, tile: f32, a: Color, b: Color, tex: Tex) {
     let (nx, nz) = ((hx * 2.0 / tile).ceil() as i32, (hz * 2.0 / tile).ceil() as i32);
     for ix in 0..nx {
         for iz in 0..nz {
             let col = if (ix + iz) % 2 == 0 { a } else { b };
-            p::draw_aabb(c + Vec3::new(-hx + (ix as f32 + 0.5) * tile, -0.05, -hz + (iz as f32 + 0.5) * tile), Vec3::new(tile, 0.1, tile), col, Mat::Lit);
+            p::draw_aabb(c + Vec3::new(-hx + (ix as f32 + 0.5) * tile, -0.05, -hz + (iz as f32 + 0.5) * tile), Vec3::new(tile, 0.1, tile), col, Mat::Of(tex));
         }
     }
 }
@@ -914,11 +936,11 @@ fn draw_ground(cam_x: f32) {
     let (tw, td) = ((lx1 - lx0) / 4.0, 2.0 * world::LOT_HALF_Z / 4.0);
     for ix in 0..4 {
         for iz in 0..4 {
-            let shade = if (ix + iz) % 2 == 0 { 0.15 } else { 0.175 };
+            let shade = if (ix + iz) % 2 == 0 { 0.19 } else { 0.21 };
             let c = Color::rgb(shade, shade, shade + 0.04);
             let cx = lx0 + tw * (ix as f32 + 0.5);
             let cz = -world::LOT_HALF_Z + td * (iz as f32 + 0.5);
-            p::draw_aabb(Vec3::new(cx, -0.05, cz), Vec3::new(tw, 0.1, td), c, Mat::Lit);
+            p::draw_aabb(Vec3::new(cx, -0.05, cz), Vec3::new(tw, 0.1, td), c, Mat::Of(Tex::Asphalt));
         }
     }
     // Painted bay lines along the north and south edges + a dashed centre aisle.
@@ -957,9 +979,9 @@ fn draw_ground(cam_x: f32) {
             Vec3::new(q.x, y, q.y)
         };
         let len = tile + 0.8;
-        p::draw_box(at(0.0, -0.05, 0.0), Vec3::new(len, 0.1, 26.0), &m, Color::rgb(0.11, 0.11, 0.15), Mat::Lit);
+        p::draw_box(at(0.0, -0.05, 0.0), Vec3::new(len, 0.1, 26.0), &m, Color::rgb(0.17, 0.17, 0.20), Mat::Of(Tex::Asphalt));
         for s in [-1.0f32, 1.0] {
-            p::draw_box(at(0.0, -0.03, s * 16.0), Vec3::new(len, 0.14, 6.0), &m, Color::rgb(0.30, 0.26, 0.38), Mat::Lit);
+            p::draw_box(at(0.0, -0.03, s * 16.0), Vec3::new(len, 0.14, 6.0), &m, Color::rgb(0.36, 0.33, 0.40), Mat::Of(Tex::Pavement));
             let edge = if s > 0.0 { neon(1) } else { neon(0) };
             p::draw_box(at(0.0, 0.05, s * 13.0), Vec3::new(len, 0.05, 0.3), &m, edge, Mat::Glow);
             p::draw_box(at(0.0, 0.01, s * 0.3), Vec3::new(len, 0.02, 0.12), &m, YELLOW, Mat::Lit);
@@ -984,7 +1006,7 @@ fn draw_ramps(w: &World, cam_x: f32, t: f32) {
         let mid = Vec3::new(r.x0 + r.len * 0.5, r.h * 0.5, 0.0);
         let accent = neon(i + 3);
         // Surface slab + glowing rails.
-        p::draw_box(mid - nrm * 0.2, Vec3::new(slab_len, 0.4, r.half_w * 2.0), &m, Color::rgb(0.22, 0.16, 0.34), Mat::Lit);
+        p::draw_box(mid - nrm * 0.2, Vec3::new(slab_len, 0.4, r.half_w * 2.0), &m, Color::rgb(0.22, 0.16, 0.34), Mat::Of(Tex::Metal));
         for s in [-1.0f32, 1.0] {
             p::draw_box(mid + nrm * 0.1 + Vec3::new(0.0, 0.0, s * (r.half_w - 0.12)), Vec3::new(slab_len, 0.14, 0.26), &m, accent, Mat::Glow);
         }
@@ -1001,7 +1023,7 @@ fn draw_ramps(w: &World, cam_x: f32, t: f32) {
             let top = r.h * j as f32 / n as f32;
             if top > 0.1 {
                 let sx = r.x0 + r.len * (j as f32 + 0.5) / n as f32;
-                p::draw_aabb(Vec3::new(sx, top * 0.5, 0.0), Vec3::new(r.len / n as f32, top, r.half_w * 2.0 - 0.15), Color::rgb(0.14, 0.1, 0.22), Mat::Lit);
+                p::draw_aabb(Vec3::new(sx, top * 0.5, 0.0), Vec3::new(r.len / n as f32, top, r.half_w * 2.0 - 0.15), Color::rgb(0.14, 0.1, 0.22), Mat::Of(Tex::Metal));
             }
         }
         // Tall beacons at the entrance.
@@ -1026,7 +1048,7 @@ fn draw_lot_walls(w: &World) {
     for o in &w.lot_walls {
         let size = Vec3::new(o.half.x * 2.0, o.height, o.half.y * 2.0);
         let c = Vec3::from_xz(o.center, o.height * 0.5);
-        p::draw_aabb(c, size, Color::rgb(0.34, 0.31, 0.42), Mat::Lit);
+        p::draw_aabb(c, size, Color::rgb(0.34, 0.31, 0.42), Mat::Of(Tex::Concrete));
         p::draw_aabb(Vec3::new(c.x, o.height + 0.08, c.z), Vec3::new(size.x + 0.1, 0.16, size.z + 0.1), neon(0), Mat::Glow);
     }
 }
@@ -1051,7 +1073,13 @@ fn draw_building(b: &Building, bi: usize, detailed: bool, t: f32) {
     let (width, depth) = (sx, sz);
     let face = Vec3::new(b.pos.x, 0.0, b.pos.y) + n * (depth * 0.5);
     let m = Mat3 { x: u, y: Y, z: n };
-    p::draw_box(Vec3::new(b.pos.x, h * 0.5, b.pos.y), Vec3::new(width, h, depth), &m, b.body, Mat::Lit);
+    // Glass towers, brick blocks and concrete ones.
+    let (body, skin) = match (b.style >> 14) % 4 {
+        0 => (b.body.lerp(Color::rgb(0.42, 0.20, 0.17), 0.65), Tex::Brick),
+        1 => (b.body.lerp(Color::rgb(0.36, 0.34, 0.40), 0.6), Tex::Concrete),
+        _ => (b.body.lerp(Color::rgb(0.10, 0.16, 0.28), 0.5), Tex::Glass),
+    };
+    p::draw_box(Vec3::new(b.pos.x, h * 0.5, b.pos.y), Vec3::new(width, h, depth), &m, body, Mat::Of(skin));
     // Place a box at (along facade, height, out from facade).
     let put = |a: f32, y: f32, o: f32, size: Vec3, col: Color, mat: Mat| {
         p::draw_box(face + u * a + Y * y + n * o, size, &m, col, mat);
@@ -1059,6 +1087,13 @@ fn draw_building(b: &Building, bi: usize, detailed: bool, t: f32) {
     let na = neon(b.neon_a);
     let nb = neon(b.neon_b);
 
+    // The neon lights up the pavement, the road and the wall it hangs on.
+    if detailed {
+        for s in [-1.0f32, 1.0] {
+            p::add_light(face + u * (s * width * 0.45) + Y * 3.5 + n * 2.0, 13.0, na.scale(0.75));
+        }
+        p::add_light(face + Y * (h * 0.62).max(7.0).min(h - 3.0) + n * 5.0, 20.0, nb.scale(0.7));
+    }
     // Neon corner columns and rooftop edge.
     for s in [-1.0f32, 1.0] {
         put(s * (width * 0.5 - 0.35), h * 0.5, 0.2, Vec3::new(0.5, h, 0.4), na, Mat::Glow);
@@ -1127,11 +1162,10 @@ fn draw_streetlight(pr: &Prop) {
     let base = Vec3::from_xz(pr.pos, 0.0);
     let at = |l: Vec3| base + m.mul_vec(l);
     let dark = Color::rgb(0.2, 0.2, 0.28);
-    p::draw_box(at(Vec3::new(0.0, 3.5, 0.0)), Vec3::new(0.25, 7.0, 0.25), &m, dark, Mat::Lit);
-    p::draw_box(at(Vec3::new(1.2, 6.9, 0.0)), Vec3::new(2.4, 0.18, 0.18), &m, dark, Mat::Lit);
+    p::draw_box(at(Vec3::new(0.0, 3.5, 0.0)), Vec3::new(0.25, 7.0, 0.25), &m, dark, Mat::Of(Tex::Metal));
+    p::draw_box(at(Vec3::new(1.2, 6.9, 0.0)), Vec3::new(2.4, 0.18, 0.18), &m, dark, Mat::Of(Tex::Metal));
     p::draw_blob(at(Vec3::new(2.3, 6.78, 0.0)), Vec3::new(0.5, 0.17, 0.32), &m, pr.color, Mat::Glow);
-    // Faint pool of light on the sidewalk below the lamp.
-    p::draw_box(at(Vec3::new(2.3, 0.03, 0.0)), Vec3::new(5.0, 0.02, 5.0), &m, Color::rgb(0.22, 0.15, 0.28), Mat::Glow);
+    p::add_light(at(Vec3::new(2.4, 6.2, 0.0)), 15.0, pr.color.lerp(Color::rgb(1.0, 0.85, 0.6), 0.6).scale(0.95));
 }
 
 fn draw_palm(pr: &Prop) {
@@ -1159,7 +1193,7 @@ fn draw_barrier(pr: &Prop, t: f32, i: usize) {
     let base = Vec3::from_xz(pr.pos, 0.0);
     for k in 0..5 {
         let col = if k % 2 == 0 { RED } else { WHITE };
-        p::draw_box(base + m.mul_vec(Vec3::new(0.0, 0.45, (k as f32 - 2.0) * 0.68)), Vec3::new(0.8, 0.9, 0.67), &m, col, Mat::Lit);
+        p::draw_box(base + m.mul_vec(Vec3::new(0.0, 0.45, (k as f32 - 2.0) * 0.68)), Vec3::new(0.8, 0.9, 0.67), &m, col, Mat::Of(Tex::Concrete));
     }
     let on = pulse(t, 6.0, i as f32) > 0.5;
     let c = if on { Color::rgb(1.0, 0.6, 0.1) } else { Color::rgb(0.4, 0.2, 0.05) };
@@ -1170,8 +1204,8 @@ fn draw_traffic_box(pr: &Prop, t: f32, i: usize) {
     let m = Mat3::from_yaw(pr.yaw);
     let base = Vec3::from_xz(pr.pos, 0.0);
     let put = |l: Vec3, s: Vec3, c: Color, mat: Mat| p::draw_box(base + m.mul_vec(l), s, &m, c, mat);
-    put(Vec3::new(0.0, 0.8, 0.0), Vec3::new(1.4, 1.6, 1.4), pr.color, Mat::Lit);
-    put(Vec3::new(0.72, 0.9, 0.0), Vec3::new(0.05, 1.1, 1.0), Color::rgb(0.25, 0.28, 0.33), Mat::Lit);
+    put(Vec3::new(0.0, 0.8, 0.0), Vec3::new(1.4, 1.6, 1.4), pr.color, Mat::Of(Tex::Metal));
+    put(Vec3::new(0.72, 0.9, 0.0), Vec3::new(0.05, 1.1, 1.0), Color::rgb(0.25, 0.28, 0.33), Mat::Of(Tex::Metal));
     put(Vec3::new(0.75, 1.1, 0.0), Vec3::new(0.04, 0.4, 0.6), neon(1), Mat::Glow);
     let c = if pulse(t, 2.0, i as f32 * 1.3) > 0.5 { Color::rgb(1.0, 0.15, 0.15) } else { Color::rgb(0.2, 1.0, 0.3) };
     put(Vec3::new(0.0, 1.72, 0.0), Vec3::new(0.5, 0.25, 0.5), c, Mat::Glow);
@@ -1180,14 +1214,15 @@ fn draw_traffic_box(pr: &Prop, t: f32, i: usize) {
 fn draw_van(pr: &Prop) {
     let m = Mat3::from_yaw(pr.yaw);
     let base = Vec3::from_xz(pr.pos, 0.0);
+    p::draw_shadow(base, pr.yaw, 3.6, 2.0);
     let put = |l: Vec3, s: Vec3, c: Color, mat: Mat| p::draw_box(base + m.mul_vec(l), s, &m, c, mat);
-    put(Vec3::new(0.0, 0.5, 0.0), Vec3::new(5.2, 0.5, 2.2), Color::rgb(0.12, 0.12, 0.15), Mat::Lit);
-    put(Vec3::new(-0.9, 1.65, 0.0), Vec3::new(3.4, 1.9, 2.3), Color::rgb(0.85, 0.85, 0.92), Mat::Lit);
+    put(Vec3::new(0.0, 0.5, 0.0), Vec3::new(5.2, 0.5, 2.2), Color::rgb(0.12, 0.12, 0.15), Mat::Of(Tex::Paint));
+    put(Vec3::new(-0.9, 1.65, 0.0), Vec3::new(3.4, 1.9, 2.3), Color::rgb(0.85, 0.85, 0.92), Mat::Of(Tex::Paint));
     put(Vec3::new(-0.9, 1.45, 0.0), Vec3::new(3.42, 0.28, 2.34), pr.color, Mat::Glow);
-    put(Vec3::new(1.75, 1.25, 0.0), Vec3::new(1.7, 1.5, 2.3), pr.color.scale(0.8), Mat::Lit);
-    put(Vec3::new(2.58, 1.55, 0.0), Vec3::new(0.12, 0.7, 1.9), Color::rgb(0.1, 0.2, 0.32), Mat::Lit);
+    put(Vec3::new(1.75, 1.25, 0.0), Vec3::new(1.7, 1.5, 2.3), pr.color.scale(0.8), Mat::Of(Tex::Paint));
+    put(Vec3::new(2.58, 1.55, 0.0), Vec3::new(0.12, 0.7, 1.9), Color::rgb(0.1, 0.2, 0.32), Mat::Of(Tex::Paint));
     for (x, z) in [(1.7, 1.15), (1.7, -1.15), (-1.7, 1.15), (-1.7, -1.15)] {
-        put(Vec3::new(x, 0.45, z), Vec3::new(0.9, 0.9, 0.3), Color::rgb(0.07, 0.07, 0.09), Mat::Lit);
+        put(Vec3::new(x, 0.45, z), Vec3::new(0.9, 0.9, 0.3), Color::rgb(0.07, 0.07, 0.09), Mat::Of(Tex::Paint));
     }
     for z in [-0.8, 0.8] {
         put(Vec3::new(-2.62, 1.0, z), Vec3::new(0.1, 0.3, 0.3), Color::rgb(1.0, 0.1, 0.1), Mat::Glow);
@@ -1200,7 +1235,7 @@ fn draw_finish_arch(cam_x: f32, t: f32) {
         return;
     }
     for s in [-1.0f32, 1.0] {
-        p::draw_aabb(Vec3::new(fx, 8.0, s * 14.5), Vec3::new(2.2, 16.0, 2.2), Color::rgb(0.9, 0.9, 0.95), Mat::Lit);
+        p::draw_aabb(Vec3::new(fx, 8.0, s * 14.5), Vec3::new(2.2, 16.0, 2.2), Color::rgb(0.9, 0.9, 0.95), Mat::Of(Tex::Marble));
         p::draw_aabb(Vec3::new(fx - 1.2, 8.0, s * 14.5), Vec3::new(0.4, 16.0, 0.8), neon(if s > 0.0 { 0 } else { 1 }), Mat::Glow);
         let beam_c = neon(if s > 0.0 { 1 } else { 0 }).scale(0.55 + 0.35 * pulse(t, 3.0, s));
         p::draw_aabb(Vec3::new(fx, 38.0, s * 14.5), Vec3::new(0.7, 44.0, 0.7), beam_c, Mat::Glow);
@@ -1211,6 +1246,7 @@ fn draw_finish_arch(cam_x: f32, t: f32) {
         p::draw_aabb(Vec3::new(fx, 14.5, z), Vec3::new(2.4, 3.0, 2.1), c, Mat::Glow);
     }
     p::draw_aabb(Vec3::new(fx, 17.2, 0.0), Vec3::new(1.6, 2.0, 30.0), neon(1).scale(0.6 + 0.4 * pulse(t, 4.0, 0.0)), Mat::Glow);
+    p::add_light(Vec3::new(fx - 3.0, 11.0, 0.0), 26.0, neon(0));
     // Checkered finish line on the road.
     for k in 0..13 {
         for r in 0..2 {
@@ -1232,20 +1268,27 @@ fn draw_car(c: &Car, driven: bool, t: f32) {
     let (base, m) = car_frame(c);
     let put = |l: Vec3, s: Vec3, col: Color, mat: Mat| p::draw_box(base + m.mul_vec(l), s, &m, col, mat);
     let body = c.color;
+    p::draw_shadow(Vec3::from_xz(c.pos, 0.0), c.yaw, 3.2, 1.9);
+    if driven {
+        // Headlights.
+        p::add_light(base + m.mul_vec(Vec3::new(9.0, 1.6, 0.0)), 13.0, Color::rgb(1.0, 0.95, 0.75).scale(0.9));
+    } else {
+        p::add_light(base + m.mul_vec(Vec3::new(0.0, 0.3, 0.0)), 4.5, body.lerp(WHITE, 0.3).scale(0.8));
+    }
     let dark = Color::rgb(0.07, 0.07, 0.09);
 
-    put(Vec3::new(0.45, 0.65, 0.0), Vec3::new(3.5, 0.75, 2.0), body, Mat::Lit);
+    put(Vec3::new(0.45, 0.65, 0.0), Vec3::new(3.5, 0.75, 2.0), body, Mat::Of(Tex::Paint));
     // Rear trunk bin: floor + side walls so the inside is visible when the lid opens.
-    put(Vec3::new(-1.75, 0.5, 0.0), Vec3::new(0.9, 0.35, 2.0), body.scale(0.7), Mat::Lit);
+    put(Vec3::new(-1.75, 0.5, 0.0), Vec3::new(0.9, 0.35, 2.0), body.scale(0.7), Mat::Of(Tex::Paint));
     for z in [-0.95, 0.95] {
-        put(Vec3::new(-1.75, 0.85, z), Vec3::new(0.9, 0.4, 0.12), body, Mat::Lit);
+        put(Vec3::new(-1.75, 0.85, z), Vec3::new(0.9, 0.4, 0.12), body, Mat::Of(Tex::Paint));
     }
     // Closed trunk lid.
-    put(Vec3::new(-1.75, 1.03, 0.0), Vec3::new(0.9, 0.07, 2.0), body, Mat::Lit);
+    put(Vec3::new(-1.75, 1.03, 0.0), Vec3::new(0.9, 0.07, 2.0), body, Mat::Of(Tex::Paint));
 
     if !driven {
         // Cabin: glass block + roof. Skipped while driving so we can see out.
-        let blob = |l: Vec3, r: Vec3, col: Color| p::draw_blob(base + m.mul_vec(l), r, &m, col, Mat::Lit);
+        let blob = |l: Vec3, r: Vec3, col: Color| p::draw_blob(base + m.mul_vec(l), r, &m, col, Mat::Of(Tex::Paint));
         blob(Vec3::new(-0.2, 1.36, 0.0), Vec3::new(1.3, 0.42, 0.93), Color::rgb(0.12, 0.2, 0.32));
         blob(Vec3::new(-0.2, 1.66, 0.0), Vec3::new(1.15, 0.16, 0.86), body);
     }
@@ -1268,7 +1311,7 @@ fn draw_car(c: &Car, driven: bool, t: f32) {
         let wm2 = wm.mul(&spin);
         let wc = base + m.mul_vec(Vec3::new(x, 0.35, z));
         p::draw_blob(wc, Vec3::new(0.38, 0.38, 0.17), &wm2, dark, Mat::Lit);
-        p::draw_box(wc + wm.mul_vec(Vec3::new(0.0, 0.0, z.signum() * 0.16)), Vec3::new(0.3, 0.3, 0.06), &wm2, YELLOW, Mat::Lit);
+        p::draw_box(wc + wm.mul_vec(Vec3::new(0.0, 0.0, z.signum() * 0.16)), Vec3::new(0.3, 0.3, 0.06), &wm2, YELLOW, Mat::Of(Tex::Paint));
     }
 
     // Turbo flames out of the back.
@@ -1311,8 +1354,9 @@ fn draw_police_car(c: &Car, t: f32) {
     draw_car(c, false, t);
     let (base, m) = car_frame(c);
     let put = |l: Vec3, s: Vec3, col: Color, mat: Mat| p::draw_box(base + m.mul_vec(l), s, &m, col, mat);
-    put(Vec3::new(0.1, 0.7, 0.0), Vec3::new(1.5, 0.6, 2.04), WHITE, Mat::Lit);
+    put(Vec3::new(0.1, 0.7, 0.0), Vec3::new(1.5, 0.6, 2.04), WHITE, Mat::Of(Tex::Paint));
     let (red, blue) = police_lights(t + c.pos.y * 0.03);
+    p::add_light(base + Y * 3.0, 14.0, red.lerp(blue, 0.5).scale(1.6));
     put(Vec3::new(-0.2, 1.92, -0.4), Vec3::new(0.3, 0.22, 0.7), red, Mat::Glow);
     put(Vec3::new(-0.2, 1.92, 0.4), Vec3::new(0.3, 0.22, 0.7), blue, Mat::Glow);
 }
@@ -1380,7 +1424,7 @@ fn draw_cone(pos: Vec2, yaw: f32, half: f32, range: f32, col: Color) {
     const N: usize = 12;
     let centre = Vec3::from_xz(pos, 0.07);
     let rim: [Vec3; N + 1] = std::array::from_fn(|k| Vec3::from_xz(pos + Vec2::from_yaw(yaw + half * (k as f32 / N as f32 * 2.0 - 1.0)) * range, 0.07));
-    p::draw_fan(centre, &rim, Color::rgba(col.r, col.g, col.b, 0.42), Color::rgba(col.r, col.g, col.b, 0.10));
+    p::draw_fan(centre, &rim, Color::rgba(col.r, col.g, col.b, 0.20), Color::rgba(col.r, col.g, col.b, 0.05));
 }
 
 /// A gift hanging from a balloon, over the road.
@@ -1426,7 +1470,7 @@ fn draw_viewmodel_drone(g: &Game, cam: &CamView) {
     let place = |r: f32, u: f32, f: f32| cam.pos + b.z * r + b.y * u + b.x * f;
     p::draw_blob(place(0.0, -0.6, 0.75), Vec3::new(0.12, 0.05, 0.1), &b, RED, Mat::Lit);
     for s in [-1.0f32, 1.0] {
-        beam(place(0.0, -0.6, 0.7), place(s * 0.62, -0.36, 0.95), 0.05, Color::rgb(0.25, 0.25, 0.35));
+        bar(place(0.0, -0.6, 0.7), place(s * 0.62, -0.36, 0.95), 0.05, Color::rgb(0.25, 0.25, 0.35), Mat::Of(Tex::Paint));
         // Rotors turn far too fast to see: a steady see-through disc. (Drawn as
         // spinning blades they strobe against the screen's refresh rate.)
         let hub = place(s * 0.62, -0.31, 0.95);
@@ -1450,9 +1494,9 @@ fn draw_ufo(u: &Ufo, t: f32, parked: bool) {
     let hull = u.color;
     let dark = Color::rgb(0.08, 0.08, 0.12);
 
-    blob(Vec3::new(0.0, 0.0, 0.0), Vec3::new(ufo::RADIUS, 0.55, ufo::RADIUS), hull, Mat::Lit);
+    blob(Vec3::new(0.0, 0.0, 0.0), Vec3::new(ufo::RADIUS, 0.55, ufo::RADIUS), hull, Mat::Of(Tex::Paint));
     match u.kind {
-        Kind::Heavy if u.free => blob(Vec3::new(0.0, 0.1, 0.0), Vec3::new(ufo::RADIUS * 1.25, 0.28, ufo::RADIUS * 1.25), dark, Mat::Lit),
+        Kind::Heavy if u.free => blob(Vec3::new(0.0, 0.1, 0.0), Vec3::new(ufo::RADIUS * 1.25, 0.28, ufo::RADIUS * 1.25), dark, Mat::Of(Tex::Paint)),
         Kind::Hunter if u.free => {
             for s in [-1.0f32, 1.0] {
                 put(Vec3::new(0.0, 0.3, s * 2.2), Vec3::new(2.4, 0.15, 0.9), Color::rgb(1.0, 0.2, 0.1), Mat::Glow);
@@ -1460,7 +1504,7 @@ fn draw_ufo(u: &Ufo, t: f32, parked: bool) {
         }
         _ => {}
     }
-    blob(Vec3::new(0.0, -0.25, 0.0), Vec3::new(1.5, 0.35, 1.5), dark, Mat::Lit);
+    blob(Vec3::new(0.0, -0.25, 0.0), Vec3::new(1.5, 0.35, 1.5), dark, Mat::Of(Tex::Paint));
     blob(Vec3::new(0.0, 0.45, 0.0), Vec3::new(1.15, 0.8, 1.15), Color::rgb(0.45, 0.9, 1.0), Mat::Glow);
     blob(Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.8, 0.5, 0.8), Color::rgb(0.9, 1.0, 1.0), Mat::Glow);
     // Rim lights chase around the edge.
@@ -1475,8 +1519,8 @@ fn draw_ufo(u: &Ufo, t: f32, parked: bool) {
     // Landing legs when parked.
     if parked {
         for a in [0.8f32, 2.4, 4.0, 5.5] {
-            put(Vec3::new(a.cos() * 1.6, -0.75, a.sin() * 1.6), Vec3::new(0.14, 0.7, 0.14), dark, Mat::Lit);
-            put(Vec3::new(a.cos() * 1.6, -1.1, a.sin() * 1.6), Vec3::new(0.45, 0.07, 0.45), dark, Mat::Lit);
+            put(Vec3::new(a.cos() * 1.6, -0.75, a.sin() * 1.6), Vec3::new(0.14, 0.7, 0.14), dark, Mat::Of(Tex::Paint));
+            put(Vec3::new(a.cos() * 1.6, -1.1, a.sin() * 1.6), Vec3::new(0.45, 0.07, 0.45), dark, Mat::Of(Tex::Paint));
         }
         let k = 0.55 + 0.45 * pulse(t, 4.0, 1.0);
         p::draw_aabb(Vec3::from_xz(u.pos, 7.0), Vec3::new(0.5, 12.0, 0.5), Color::rgb(0.9, 0.3, 1.0).scale(k), Mat::Glow);
@@ -1489,6 +1533,7 @@ fn draw_ufo(u: &Ufo, t: f32, parked: bool) {
 }
 
 fn draw_boom(b: &crate::state::Boom, _t: f32) {
+    p::add_light(b.pos, 22.0 * b.size.min(1.5), Color::rgb(1.0, 0.6, 0.25).scale(1.6));
     let k = 1.0 - (b.ttl / crate::state::BOOM_TTL).clamp(0.0, 1.0);
     p::draw_ball(b.pos, (0.8 + 3.5 * k) * b.size, Color::rgb(1.0, 0.55, 0.15).scale(1.0 - 0.6 * k));
     p::draw_ball(b.pos, (0.4 + 2.0 * k) * b.size, Color::rgb(1.0, 0.95, 0.6));
@@ -2368,7 +2413,7 @@ fn draw_title(g: &Game) {
         "Get caught or eaten and you drop the whole bag!",
         "W / S  push / brake      A / D or mouse  turn      SPACE  ollie",
         "LEFT CLICK  shoot      E  get in a car or go through a door (stand next to it)",
-        "Q  drone      1-4  gadgets      F  get out of car      M  sound on/off      ESC  pause",
+        "Q  drone      1-4  gadgets      F  get out of car      M  sound      V  graphics      ESC  pause",
     ];
     let mut y = sz.y * 0.505;
     for l in lines {
@@ -2389,12 +2434,13 @@ fn draw_title(g: &Game) {
     }
 }
 
-fn draw_pause() {
+fn draw_pause(g: &Game) {
     let s = ui_scale();
     let sz = p::screen_size();
     dim_screen();
     shadow_text_c("PAUSED", sz.x * 0.5, sz.y * 0.4, 96.0 * s, YELLOW);
     shadow_text_c("ESC / click: resume     R: restart     Q: quit  (drops your loot)", sz.x * 0.5, sz.y * 0.54, 30.0 * s, WHITE);
+    shadow_text_c(&format!("V: graphics ({})     M: sound", if g.save.low_graphics == 1 { "LOW" } else { "HIGH" }), sz.x * 0.5, sz.y * 0.6, 26.0 * s, WHITE);
 }
 
 fn draw_game_over(g: &Game) {

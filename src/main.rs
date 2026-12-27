@@ -73,6 +73,7 @@ async fn app() {
         input.restart |= fresh.restart;
         input.quit |= fresh.quit;
         input.drone |= fresh.drone;
+        input.graphics |= fresh.graphics;
         input.shop |= fresh.shop;
         input.weapon = if fresh.weapon != 0 { fresh.weapon } else { input.weapon };
         input.page = if fresh.page != 0 { fresh.page } else { input.page };

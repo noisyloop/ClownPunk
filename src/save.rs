@@ -23,6 +23,8 @@ pub struct Save {
     pub styles: u32,
     pub worn: [u32; 3],
     pub difficulty: Difficulty,
+    /// 1 = the light graphics for slow computers.
+    pub low_graphics: u32,
     /// 1 once the starter pack was handed out, and the day of the last gift.
     pub starter: u32,
     pub gift_day: u32,
@@ -69,6 +71,7 @@ pub fn parse(text: &str) -> Save {
             "runs" => s.runs = v,
             "money" => s.money = v,
             "styles" => s.styles = v & ((1 << STYLES.len()) - 1),
+            "low_graphics" => s.low_graphics = v.min(1),
             "starter" => s.starter = v.min(1),
             "gift_day" => s.gift_day = v,
             "difficulty" => s.difficulty = Difficulty::ALL.into_iter().find(|d| *d as u32 == v).unwrap_or_default(),
@@ -102,7 +105,7 @@ pub fn render(s: &Save) -> String {
     for (k, v) in GADGET_KEYS.iter().zip(s.gadgets).chain(WORN_KEYS.iter().zip(s.worn)) {
         out += &format!("{k}={v}\n");
     }
-    out += &format!("styles={}\nstarter={}\ngift_day={}\ndifficulty={}\n", s.styles, s.starter, s.gift_day, s.difficulty as u32);
+    out += &format!("styles={}\nstarter={}\ngift_day={}\ndifficulty={}\nlow_graphics={}\n", s.styles, s.starter, s.gift_day, s.difficulty as u32, s.low_graphics);
     out
 }
 
@@ -156,7 +159,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_ignores_garbage() {
-        let s = Save { high_score: 1234, best_combo: 5, total_saucers: 77, runs: 3, money: 4200, upgrades: [1, 2, 1, 3, 0, 2, 1], gadgets: [1, 0, 9, 4], styles: 0b1_0000_1001, worn: [1, 4, 9], difficulty: Difficulty::Hard, starter: 1, gift_day: 20_000 };
+        let s = Save { high_score: 1234, best_combo: 5, total_saucers: 77, runs: 3, money: 4200, upgrades: [1, 2, 1, 3, 0, 2, 1], gadgets: [1, 0, 9, 4], styles: 0b1_0000_1001, worn: [1, 4, 9], difficulty: Difficulty::Hard, low_graphics: 1, starter: 1, gift_day: 20_000 };
         assert_eq!(parse(&render(&s)), s);
         assert_eq!(parse("nonsense\nhigh_score=abc\nruns=2\n"), Save { runs: 2, ..Default::default() });
         assert_eq!(parse("outfit=3\nhorn=1\nstyles=1").worn, [0; 3], "not owned, or not a horn");

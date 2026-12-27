@@ -11,8 +11,9 @@ jump in a car and race it to the finish arch. Every robbery brings more cops, a 
 slows you down, and if you get caught (or eaten: there are zombies too) you drop the lot.
 Bank the money and spend it on upgrades between runs.
 
-Everything is drawn with coloured boxes and rounded blobs, and the music is
-synthesised at startup: no asset files, no textures, no samples. The only
+Everything is built from boxes and rounded blobs. The textures (wet asphalt, brick,
+glass, carpet, marble...) are painted in code and the music is synthesised at startup:
+no asset files, no samples. The only
 dependency is [macroquad](https://crates.io/crates/macroquad) (window, input,
 GL drawing, audio, random numbers).
 
@@ -23,8 +24,8 @@ GL drawing, audio, random numbers).
   <sub>The title screen, over the parking lot.</sub>
 </p>
 <p align="center">
-  <img src="docs/cops.png" alt="Two cops chasing, with their vision cones on the road" width="720"><br>
-  <sub>Wanted. The red lines are what the cops can see.</sub>
+  <img src="docs/cops.png" alt="Two cops chasing, with what they see lit red on the road" width="720"><br>
+  <sub>Wanted. The red ground is what the cops can see.</sub>
 </p>
 <p align="center">
   <img src="docs/heist.png" alt="The casino alarm: run for the exit" width="720"><br>
@@ -131,6 +132,7 @@ turn the music off.
 | **Esc**                | pause / resume                             | pause / resume          |
 | **R**                  | restart (pause, Game Over and Win screens) | same                    |
 | **M**                  | music on / off                             | same                    |
+| **V**                  | graphics: high / low (try low if the game stutters; it's remembered) | same |
 | **Q**                  | launch the drone (in menus: quit)          | -                       |
 | **B**                  | shop (title and end screens; **Tab** turns the page, number keys buy) | same |
 
@@ -189,11 +191,11 @@ turn the music off.
 
 Press **1**, **2** or **3** on the title or end screen. The choice is remembered.
 
-| | Cops | Money you bank |
-|---|---|---|
-| **Easy** | slower, see less far, give up sooner | 80% |
-| **Normal** | a bit tougher than in 0.8 | 100% |
-| **Hard** | faster, see further, more of them, a tougher chief | 150% |
+| | Cops | Zombies | Mini-games | Money you bank |
+|---|---|---|---|---|
+| **Easy** | fewer, 18% slower, see less far, give up sooner | 30% fewer, 20% slower | slower, 30% more time, 2 extra mistakes | 80% |
+| **Normal** | the real thing | the real thing | the real thing | 100% |
+| **Hard** | one more, 10% faster, see further, a tougher chief | 40% more, 25% faster | faster, 15% less time, 1 mistake fewer | 150% |
 
 ### Presents
 
@@ -350,7 +352,9 @@ push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
 | `src/world.rs` | The static level: lot, the **winding Strip** (`road_z`), **ramps**, casinos, lamps, palms, obstacles. |
 | `src/collision.rs` | **Collision and raycasting**: circle-vs-oriented-box push-out, ray-vs-box (slab), ray-vs-sphere. |
 | `src/render.rs` | Draws the scene, first-person hands/board/dashboard, HUD and menus, using only `platform`. `src/render/street.rs` holds the street and police pictures. |
-| `src/platform.rs` | **The only file that calls macroquad.** Window, input, camera, drawing, random. |
+| `src/platform.rs` | **The only file that calls macroquad** (with its renderer below). Window, input, camera, drawing, random. |
+| `src/platform/gfx.rs` | The **3D renderer**: collects boxes and blobs into batches, then draws mirror image, scene and glow. The shaders are the `.vert` / `.frag` files next to it. |
+| `src/platform/textures.rs` | **Every texture**, painted in code, and how shiny, bumpy and wet each material is. |
 | `src/math.rs` | Tiny `Vec2` / `Vec3` / `Mat3` / `Color` so gameplay does not depend on any engine's types. |
 | `src/interior.rs` | **Building interiors** (fourteen themes): floor plan, furniture, collision boxes. |
 | `src/activity.rs` | The **mini-game behind every door** (dance-off, barista rush, bowling, laser maze...): one small state machine per activity, fed by the game each tick. |
@@ -377,15 +381,27 @@ Re-implement the public functions of `platform.rs` and nothing else changes:
 * loop: `run`, `next_frame`, `frame_time`, `screen_size`
 * input: `poll_input` (returns an `Input` of game actions, not raw keys),
   `set_mouse_captured`
-* 3D: `begin_3d` (first-person camera), `begin_ui`, `world_to_screen`,
-  `draw_box` (oriented box with fake face shading + distance fog, see `Mat`),
-  `draw_aabb`, `draw_ball`
+* 3D: `begin_3d` (first-person camera), `begin_hands`, `begin_ui`, `world_to_screen`,
+  `draw_box` (oriented box, see `Mat`), `draw_aabb`, `draw_blob`, `draw_ball`,
+  `draw_fan`, `draw_disc`, `draw_shadow`, `add_light`
 * 2D: `draw_rect`, `draw_circle`, `draw_ring`, `draw_text`, `text_width`
 * misc: `seed_rng`, `rand_range`, `rand_chance`, `save_screenshot`, `env`
 
-There is no lighting engine: `draw_box` bakes a fixed directional shade into
-each face colour and fades colours toward the night colour with distance, which
-is cheap to reproduce in a wgpu vertex shader.
+### Graphics
+
+**High** draws the scene upside down first (that's what the wet road and polished floors
+mirror), then the scene with textures, bumps and the 24 nearest lights, then a glow around
+everything neon. **Low** skips the mirror, the glow and the bumps and uses 8 lights.
+A computer that can't do High uses Low by itself.
+
+**Make it yours.** Two easy places to play:
+
+* `Tex::look` in `src/platform/textures.rs`: one line per material with its size in metres,
+  gloss, mirror, bumps and puddles. Set the asphalt's last number to `0.0` for a dry night.
+* **Your own textures**, without touching code: put a PNG named after the material (`asphalt`,
+  `pavement`, `concrete`, `brick`, `glass`, `carpet`, `marble`, `wood`, `metal`) in
+  `~/.local/share/clownpunk/textures/`, for example `brick.png`. Square pictures that tile
+  work best. The game uses the picture's light and dark and keeps its own colours.
 
 ### Tuning
 
