@@ -12,7 +12,7 @@
 //! The AI is deliberately tiny: steer toward a formation spot around the
 //! leader, and every second or so shoot the nearest zombie in sight.
 use crate::collision::{resolve_circle, Obb};
-use crate::math::{approach, Color, Vec2};
+use crate::math::{DetMath, approach, Color, Vec2};
 use crate::platform::rand_range;
 
 pub const RADIUS: f32 = 0.45;
@@ -101,7 +101,7 @@ impl Ally {
         resolve_circle(&mut self.pos, RADIUS, obstacles);
         self.y = approach(self.y, 0.0, 12.0 * dt);
         if self.vel.len_sq() > 0.2 && self.aim_t <= 0.0 {
-            self.yaw = self.vel.y.atan2(self.vel.x);
+            self.yaw = self.vel.y.datan2(self.vel.x);
         }
         self.phase += dt * (2.0 + self.vel.len() * 1.6);
     }

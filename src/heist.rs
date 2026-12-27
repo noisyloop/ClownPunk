@@ -23,6 +23,7 @@ pub fn loot(theme: Theme) -> (u32, f32) {
         Theme::PetShop => (400, 5.0),
         Theme::Museum => (2500, 24.0),
         Theme::Jewelry => (1400, 3.0),
+        Theme::Sphere => (900, 4.0),
     }
 }
 
@@ -289,7 +290,9 @@ pub fn use_style(save: &mut Save, i: usize) -> bool {
 
 // ----------------------------------------------------------- presents ---
 
-/// Hand out the starter pack (once ever) or the daily gift (once a day).
+/// Hand out the starter pack (once ever) or the daily gift (once a day, if you
+/// finished a run since the last one). Without the internet there is no clock to
+/// trust, so the run is what keeps a moved clock from printing money.
 /// `day` counts days since 1970. Returns the cash given.
 pub fn presents(save: &mut Save, day: u32) -> u32 {
     let cash = if save.starter == 0 {
@@ -298,13 +301,18 @@ pub fn presents(save: &mut Save, day: u32) -> u32 {
             *have = (*have + more).min(GADGET_MAX);
         }
         STARTER_CASH
-    } else if day > save.gift_day {
+    } else if day < save.gift_day {
+        // The clock was wrong before, or is now. Start counting from here.
+        save.gift_day = day;
+        return 0;
+    } else if day > save.gift_day && save.runs > save.gift_runs {
         DAILY_CASH
     } else {
         return 0;
     };
-    save.gift_day = save.gift_day.max(day);
-    save.money = save.money.saturating_add(cash);
+    save.gift_day = day;
+    save.gift_runs = save.runs;
+    save.money = (save.money + cash).min(MAX_MONEY);
     cash
 }
 
@@ -321,6 +329,7 @@ pub enum Job {
     Rings,
     GoldenClown,
     Untouched,
+    Balloons,
 }
 
 /// What the jobs count during a run.
@@ -333,10 +342,11 @@ pub struct Tally {
     pub races: u32,
     pub rings: u32,
     pub hits: u32,
+    pub balloons: u32,
 }
 
 impl Job {
-    pub const ALL: [Job; 8] = [Job::QuietBank, Job::BigHaul, Job::Atms, Job::Truck, Job::Race, Job::Rings, Job::GoldenClown, Job::Untouched];
+    pub const ALL: [Job; 9] = [Job::QuietBank, Job::BigHaul, Job::Atms, Job::Truck, Job::Race, Job::Rings, Job::GoldenClown, Job::Untouched, Job::Balloons];
 
     /// What to do, and the bonus.
     pub fn label(self) -> (&'static str, u32) {
@@ -349,6 +359,7 @@ impl Job {
             Job::Rings => ("Fly a car through 3 rings", 400),
             Job::GoldenClown => ("Steal the golden clown", 1000),
             Job::Untouched => ("Escape without losing a heart", 500),
+            Job::Balloons => ("Pop 10 balloons on the big wheel", 400),
         }
     }
     /// (done, needed) with `cash` in the bag.
@@ -362,6 +373,7 @@ impl Job {
             Job::Rings => (t.rings, 3),
             Job::GoldenClown => (t.golden_clown as u32, 1),
             Job::Untouched => ((t.hits == 0) as u32, 1),
+            Job::Balloons => (t.balloons, 10),
         }
     }
     pub fn done(self, t: &Tally, cash: u32) -> bool {
@@ -444,8 +456,29 @@ mod tests {
         assert_eq!(presents(&mut s, 100), STARTER_CASH);
         assert_eq!((s.money, s.gadgets), (40 + STARTER_CASH, STARTER_GADGETS));
         assert_eq!(presents(&mut s, 100), 0);
+        assert_eq!(presents(&mut s, 101), 0, "play first");
+        s.runs += 1;
         assert_eq!(presents(&mut s, 101), DAILY_CASH);
-        assert_eq!((presents(&mut s, 101), presents(&mut s, 90)), (0, 0), "turning the clock back pays nothing");
+        s.runs += 1;
+        assert_eq!((presents(&mut s, 101), presents(&mut s, 90), presents(&mut s, 90)), (0, 0, 0), "turning the clock back pays nothing");
+    }
+
+    #[test]
+    fn moving_the_clock_forward_pays_at_most_one_gift_per_finished_run() {
+        let mut s = Save { starter: 1, gift_day: 100, runs: 5, ..Default::default() };
+        for day in 101..1101 {
+            presents(&mut s, day);
+        }
+        assert!(s.money <= DAILY_CASH, "a thousand fake days paid ${}", s.money);
+        s.runs += 1;
+        assert_eq!(presents(&mut s, 1101), DAILY_CASH, "an honest player still gets theirs");
+    }
+
+    #[test]
+    fn a_clock_that_was_wrong_once_does_not_stop_gifts_for_years() {
+        let mut s = Save { starter: 1, gift_day: 30_000, runs: 5, ..Default::default() };
+        assert_eq!(presents(&mut s, 20_000), 0, "nothing on the day the clock is put right");
+        assert_eq!(presents(&mut s, 20_001), DAILY_CASH);
     }
 
     #[test]

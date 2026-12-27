@@ -13,7 +13,7 @@
 use crate::collision::{self, Obb};
 use crate::heist::Difficulty;
 use crate::interior::{self, Theme, CENTRE};
-use crate::math::{angle_diff, Vec2, Vec3};
+use crate::math::{DetMath, angle_diff, Vec2, Vec3};
 use crate::platform::{rand_chance, rand_range};
 use crate::sfx::Sfx;
 
@@ -185,6 +185,28 @@ pub enum St {
     Museum { guards: Vec<Guard>, got: bool },
     /// Which jewel cases are smashed.
     Jewels { smashed: [bool; interior::JEWEL_CASES.len()] },
+    /// Broken patches on the dome screen.
+    Glitches { spots: Vec<Glitch>, spawn: f32, last: f32 },
+}
+
+/// A patch of the Sphere's screen gone wrong. It grows until it crashes the show.
+#[derive(Clone, Copy, Debug)]
+pub struct Glitch {
+    /// Which way to look from the middle of the room, and how far up.
+    pub yaw: f32,
+    pub up: f32,
+    /// 0 = just appeared, 1 = crash.
+    pub age: f32,
+}
+pub const GLITCH_R: f32 = 2.0;
+/// Seconds from appearing to crashing.
+const GLITCH_SECS: f32 = 7.5;
+
+impl Glitch {
+    pub fn pos(&self) -> Vec3 {
+        let flat = Vec2::from_yaw(self.yaw) * (self.up.dcos() * (interior::DOME_R - 0.6));
+        Vec3::from_xz(CENTRE + flat, self.up.dsin() * (interior::DOME_R - 0.6))
+    }
 }
 
 /// Dance floor: 8 x 6 tiles of 3.5 m, centred on the room.
@@ -208,7 +230,7 @@ pub struct Guard {
 
 impl Guard {
     fn new(x: f32, z0: f32, z1: f32) -> Guard {
-        Guard { pos: local(x, z0), yaw: (z1 - z0).atan2(0.0), ends: (local(x, z0), local(x, z1)), out: true, alert: 0.0, phase: 0.0 }
+        Guard { pos: local(x, z0), yaw: (z1 - z0).datan2(0.0), ends: (local(x, z0), local(x, z1)), out: true, alert: 0.0, phase: 0.0 }
     }
     fn walk(&mut self, dt: f32) {
         let goal = if self.out { self.ends.1 } else { self.ends.0 };
@@ -217,7 +239,7 @@ impl Guard {
             self.out = !self.out;
         }
         // Turn round on the spot first, then walk.
-        let turn = angle_diff(to.y.atan2(to.x), self.yaw);
+        let turn = angle_diff(to.y.datan2(to.x), self.yaw);
         self.yaw += turn.clamp(-3.0 * dt, 3.0 * dt);
         if turn.abs() < 0.3 {
             self.pos += to.norm() * GUARD_SPEED * dt;
@@ -226,7 +248,7 @@ impl Guard {
     }
     fn sees(&self, p: Vec2, solids: &[Obb]) -> bool {
         let d = p - self.pos;
-        if d.len() > GUARD_RANGE || (d.len() > 1.5 && angle_diff(d.y.atan2(d.x), self.yaw).abs() > GUARD_HALF) {
+        if d.len() > GUARD_RANGE || (d.len() > 1.5 && angle_diff(d.y.datan2(d.x), self.yaw).abs() > GUARD_HALF) {
             return false;
         }
         // Cases are chest high: enough to duck behind.
@@ -334,6 +356,7 @@ impl Activity {
             Theme::PetShop => (8, 60.0, 0),
             Theme::Museum => (1, 0.0, 3),
             Theme::Jewelry => (interior::JEWEL_CASES.len() as u32, 20.0, 0),
+            Theme::Sphere => (18, 0.0, 4),
         };
         let mut a = Activity {
             theme,
@@ -374,6 +397,7 @@ impl Activity {
             Theme::PetShop => "CHICKEN CHASE",
             Theme::Museum => "THE GOLDEN CLOWN",
             Theme::Jewelry => "SMASH AND GRAB",
+            Theme::Sphere => "HACK THE SPHERE",
         }
     }
 
@@ -393,6 +417,7 @@ impl Activity {
             Theme::PetShop => "The rubber chickens escaped! Skate into all 8 to catch them.",
             Theme::Museum => "Grab the golden clown at the far end and carry it out. Stay out of the guards' sight!",
             Theme::Jewelry => "Quick! Press E at the glass cases. You keep whatever you grab.",
+            Theme::Sphere => "Shoot 18 red glitches on the dome, all around and above you, before they crash the show!",
         }
     }
 
@@ -426,6 +451,7 @@ impl Activity {
             Theme::PetShop => St::Chickens { birds: self.place_birds(8) },
             Theme::Museum => St::Museum { guards: guards(), got: false },
             Theme::Jewelry => St::Jewels { smashed: Default::default() },
+            Theme::Sphere => St::Glitches { spots: Vec::new(), spawn: 0.2, last: 0.0 },
         };
     }
 
@@ -599,7 +625,7 @@ impl Activity {
                                 let n = d.norm();
                                 p.down = true;
                                 p.vel = n * (b.vel.len() * 0.55) + b.vel.norm() * 2.5;
-                                p.fall_yaw = p.vel.y.atan2(p.vel.x);
+                                p.fall_yaw = p.vel.y.datan2(p.vel.x);
                                 b.vel = (b.vel - n * 0.9) * 0.94;
                                 clatter = true;
                             }
@@ -628,7 +654,7 @@ impl Activity {
                             let v = pins[i].vel;
                             pins[j].down = true;
                             pins[j].vel = d.norm() * (v.len() * 0.7) + v * 0.2;
-                            pins[j].fall_yaw = pins[j].vel.y.atan2(pins[j].vel.x);
+                            pins[j].fall_yaw = pins[j].vel.y.datan2(pins[j].vel.x);
                             pins[i].vel = v * 0.6;
                         }
                     }
@@ -825,6 +851,23 @@ impl Activity {
                 }
             }
             St::Jewels { .. } => {}
+            St::Glitches { spots, spawn, last } => {
+                *spawn -= dt * pace;
+                if *spawn <= 0.0 && spots.len() < 6 {
+                    *spawn = rand_range(1.0, 1.6);
+                    // Never far round from the one before, so you can follow them.
+                    *last += rand_range(0.35, 1.3) * if rand_chance(0.5) { 1.0 } else { -1.0 };
+                    spots.push(Glitch { yaw: *last, up: rand_range(0.18, 0.95), age: 0.0 });
+                    out.sfx(Sfx::Switch, 0.4);
+                }
+                spots.iter_mut().for_each(|g| g.age += dt / (GLITCH_SECS * time));
+                if let Some(i) = spots.iter().position(|g| g.age >= 1.0) {
+                    let g = spots.swap_remove(i);
+                    out.strike += 1;
+                    out.sfx(Sfx::Buzz, 0.8);
+                    out.pop(g.pos(), "CRASH!");
+                }
+            }
             St::Chickens { birds } => {
                 let solids = &self.solids;
                 for b in birds.iter_mut().filter(|b| !b.caught) {
@@ -1025,6 +1068,17 @@ impl Activity {
                     }
                 }
             }
+            St::Glitches { spots, .. } => {
+                let near = |g: &Glitch| collision::ray_sphere(origin, dir, g.pos(), GLITCH_R).filter(|t| *t < max_t);
+                let pick = (0..spots.len()).filter_map(|i| near(&spots[i]).map(|t| (i, t))).min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((i, t)) = pick {
+                    best = Some(t);
+                    let g = spots.swap_remove(i);
+                    out.gain += 1;
+                    out.sfx(Sfx::Ding, 0.7);
+                    out.pop(g.pos(), "FIXED!");
+                }
+            }
             _ => {}
         }
         self.apply(out);
@@ -1165,6 +1219,7 @@ impl Activity {
             Theme::PetShop => "chickens",
             Theme::Museum => "clown",
             Theme::Jewelry => "cases",
+            Theme::Sphere => "glitches",
         };
         if let St::Heist { crack, alarm } = &self.st {
             return match alarm {
@@ -1274,7 +1329,7 @@ fn update_beam(b: &mut Beam, t: f32) {
         b.on = k < on;
     }
     let g = match b.slide {
-        Some((amp, speed)) => amp * (t * speed).sin(),
+        Some((amp, speed)) => amp * (t * speed).dsin(),
         None => b.gap,
     };
     match b.half {
@@ -1312,7 +1367,7 @@ pub fn target_pos(tg: &Target) -> Vec3 {
 }
 
 pub fn balloon_pos(b: &Balloon) -> Vec3 {
-    Vec3::new(b.pos.x + 0.3 * b.sway.sin(), b.y, b.pos.y + 0.3 * (b.sway * 0.7).cos())
+    Vec3::new(b.pos.x + 0.3 * b.sway.dsin(), b.y, b.pos.y + 0.3 * (b.sway * 0.7).dcos())
 }
 
 #[cfg(test)]

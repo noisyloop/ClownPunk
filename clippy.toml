@@ -1,0 +1,22 @@
+# The system's own versions of these give slightly different answers on different
+# computers, which would break replays. The simulation uses `math::DetMath` instead.
+disallowed-methods = [
+    { path = "f32::sin", reason = "use DetMath::dsin" },
+    { path = "f32::cos", reason = "use DetMath::dcos" },
+    { path = "f32::sin_cos", reason = "use DetMath::dsin_cos" },
+    { path = "f32::tan", reason = "differs between computers" },
+    { path = "f32::asin", reason = "use datan2" },
+    { path = "f32::acos", reason = "differs between computers" },
+    { path = "f32::atan", reason = "use DetMath::datan" },
+    { path = "f32::atan2", reason = "use DetMath::datan2" },
+    { path = "f32::exp", reason = "use DetMath::dexp" },
+    { path = "f32::exp2", reason = "differs between computers" },
+    { path = "f32::ln", reason = "differs between computers" },
+    { path = "f32::log2", reason = "differs between computers" },
+    { path = "f32::log10", reason = "differs between computers" },
+    { path = "f32::powf", reason = "differs between computers" },
+    { path = "f32::powi", reason = "differs between compilers" },
+    { path = "f32::hypot", reason = "use DetMath::dhypot" },
+    { path = "f32::cbrt", reason = "differs between computers" },
+    { path = "f32::mul_add", reason = "slow or different without the processor feature" },
+]

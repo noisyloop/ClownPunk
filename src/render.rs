@@ -5,6 +5,11 @@
 //!   1. 3D pass  : sky, ground, buildings, props, cars, zombies, effects,
 //!      then the first-person "viewmodel" (hands/board/dashboard)
 //!   2. 2D pass  : HUD, floating labels, and the menu/overlay screens
+mod buildings;
+mod dress;
+mod letters;
+mod people;
+mod sights;
 mod street;
 use crate::allies::Ally;
 use crate::car::{self, Car};
@@ -34,7 +39,8 @@ const LIME: Color = Color::rgb(0.55, 0.92, 0.18);
 
 pub fn draw(game: &Game, quick: bool) {
     let cam = game.camera();
-    p::begin_3d(SKY, cam.pos, cam.yaw, cam.pitch, cam.roll, cam.fov, game.interior.is_some(), quick || game.save.low_graphics == 1);
+    let low = quick || game.save.low_graphics == 1;
+    p::begin_3d(SKY, cam.pos, cam.yaw, cam.pitch, cam.roll, cam.fov, game.interior.is_some(), low);
     let t = game.anim_time;
 
     draw_sky(cam.pos);
@@ -44,7 +50,10 @@ pub fn draw(game: &Game, quick: bool) {
     }
     draw_ramps(&game.world, cam.pos.x, t);
     draw_lot_walls(&game.world);
-    draw_buildings(&game.world, cam.pos, t);
+    if game.interior.is_none() {
+        buildings::draw_buildings(&game.world, cam.pos, t);
+        sights::draw_sights(game, cam.pos, low, t);
+    }
     draw_props(&game.world, cam.pos, t);
     draw_doors(game, cam.pos, t);
     if let Some(it) = &game.interior {
@@ -108,6 +117,12 @@ pub fn draw(game: &Game, quick: bool) {
         if (z.pos.x - cam.pos.x).abs() < 300.0 {
             p::draw_shadow(Vec3::from_xz(z.pos, 0.0), z.yaw, 0.75, 0.65);
             draw_zombie(z);
+        }
+    }
+    for q in &game.people {
+        if (q.pos.x - cam.pos.x).abs() < 170.0 {
+            p::draw_shadow(Vec3::from_xz(q.pos, 0.0), q.yaw, 0.6, 0.5);
+            people::draw_person(q, cam.pos, t);
         }
     }
     for a in &game.allies {
@@ -321,6 +336,17 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
         _ => (Color::rgb(0.20, 0.15, 0.28).lerp(col, 0.12), Tex::Concrete),
     };
     let dark = Color::rgb(0.12, 0.10, 0.17);
+    if it.theme == Theme::Sphere {
+        let broken = match activity.map(|a| &a.st) {
+            Some(St::Glitches { spots, .. }) => spots.iter().map(|g| g.age).fold(0.0, f32::max),
+            _ => 0.0,
+        };
+        sights::draw_dome(c, broken, t);
+        let m = Mat3 { x: Vec3::new(0.0, 0.0, 1.0), y: Y, z: Vec3::new(1.0, 0.0, 0.0) };
+        draw_arch(c + Vec3::new(-hx, 0.0, 0.0), &m, neon(4), t, 5.0, 5.0);
+        it.furniture.iter().for_each(|fu| draw_furniture(fu, it.height, t));
+        return;
+    }
     // Floor.
     match it.theme {
         Theme::Casino => {
@@ -449,6 +475,7 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
             let gone = !matches!(activity.map(|a| &a.st), Some(St::Museum { got: false, .. }));
             street::draw_statue(c + Vec3::from_xz(interior::STATUE, 0.0), gone, t);
         }
+        Theme::Sphere => {}
         Theme::Jewelry => checker(c, hx, hz, 2.0, Color::rgb(0.2, 0.28, 0.42), Color::rgb(0.85, 0.88, 0.95), Tex::Marble),
         Theme::Arcade => {
             p::draw_aabb(c + Vec3::new(0.0, -0.05, 0.0), Vec3::new(hx * 2.0, 0.1, hz * 2.0), Color::rgb(0.14, 0.10, 0.30), Mat::Of(Tex::Carpet));
@@ -485,6 +512,7 @@ fn draw_interior(it: &Interior, activity: Option<&Activity>, t: f32) {
         p::draw_aabb(c + Vec3::new(0.0, y, -hz + 0.05), Vec3::new(hx * 2.0, 0.25, 0.1), trim, Mat::Glow);
         p::draw_aabb(c + Vec3::new(0.0, y, hz - 0.05), Vec3::new(hx * 2.0, 0.25, 0.1), trim, Mat::Glow);
     }
+    dress::dress_room(it, buildings::word(it.theme), t);
     // Ceiling and light strips.
     p::draw_aabb(c + Vec3::new(0.0, h + 0.5, 0.0), Vec3::new(hx * 2.0 + 2.0, 1.0, hz * 2.0 + 2.0), dark, Mat::Of(Tex::Concrete));
     for iz in [-1.0f32, 0.0, 1.0] {
@@ -729,6 +757,7 @@ fn draw_activity(a: &Activity, t: f32) {
     let at = |v: Vec2, y: f32| Vec3::new(v.x, y, v.y);
     match &a.st {
         St::Haunted { .. } => {}
+        St::Glitches { spots, .. } => sights::draw_glitches(spots, t),
         St::Jewels { smashed } => street::draw_jewels(smashed, t),
         St::Museum { guards, .. } => {
             for g in guards {
@@ -955,9 +984,9 @@ fn draw_ground(cam_x: f32) {
         p::draw_aabb(Vec3::new(-40.0 + k as f32 * 7.0, 0.01, 0.0), Vec3::new(3.0, 0.02, 0.2), Color::rgb(0.8, 0.8, 0.85), Mat::Lit);
     }
 
-    // --- The Strip: 8 m tiles laid along the (curving) centre line. Each tile
+    // --- The Strip: 4 m tiles laid along the (curving) centre line. Each tile
     // is a rotated box, slightly longer than its pitch so bends leave no gaps.
-    let tile = 8.0;
+    let tile = 4.0;
     let reach = 250.0;
     let end_x = world::FINISH_X + 40.0;
     let first = (((cam_x - reach).max(world::STRIP_START - 12.0)) / tile).floor() as i32;
@@ -978,14 +1007,17 @@ fn draw_ground(cam_x: f32) {
             let q = c + fwd * a + right * b;
             Vec3::new(q.x, y, q.y)
         };
-        let len = tile + 0.8;
+        let len = world::piece_len(xm, tile, 19.0);
         p::draw_box(at(0.0, -0.05, 0.0), Vec3::new(len, 0.1, 26.0), &m, Color::rgb(0.17, 0.17, 0.20), Mat::Of(Tex::Asphalt));
         for s in [-1.0f32, 1.0] {
-            p::draw_box(at(0.0, -0.03, s * 16.0), Vec3::new(len, 0.14, 6.0), &m, Color::rgb(0.36, 0.33, 0.40), Mat::Of(Tex::Pavement));
+            // Right up to the foot of the buildings.
+            p::draw_box(at(0.0, -0.03, s * 18.0), Vec3::new(world::piece_len(xm, tile, 23.0), 0.14, 10.0), &m, Color::rgb(0.36, 0.33, 0.40), Mat::Of(Tex::Pavement));
             let edge = if s > 0.0 { neon(1) } else { neon(0) };
             p::draw_box(at(0.0, 0.05, s * 13.0), Vec3::new(len, 0.05, 0.3), &m, edge, Mat::Glow);
             p::draw_box(at(0.0, 0.01, s * 0.3), Vec3::new(len, 0.02, 0.12), &m, YELLOW, Mat::Lit);
-            p::draw_box(at(0.0, 0.01, s * 6.5), Vec3::new(4.0, 0.02, 0.2), &m, WHITE, Mat::Lit);
+            if k % 2 == 0 {
+                p::draw_box(at(0.0, 0.01, s * 6.5), Vec3::new(4.0, 0.02, 0.2), &m, WHITE, Mat::Lit);
+            }
         }
     }
 }
@@ -1050,93 +1082,6 @@ fn draw_lot_walls(w: &World) {
         let c = Vec3::from_xz(o.center, o.height * 0.5);
         p::draw_aabb(c, size, Color::rgb(0.34, 0.31, 0.42), Mat::Of(Tex::Concrete));
         p::draw_aabb(Vec3::new(c.x, o.height + 0.08, c.z), Vec3::new(size.x + 0.1, 0.16, size.z + 0.1), neon(0), Mat::Glow);
-    }
-}
-
-// ============================================================ buildings ===
-
-fn draw_buildings(w: &World, cam: Vec3, t: f32) {
-    for (bi, b) in w.buildings.iter().enumerate() {
-        let dx = (b.pos.x - cam.x).abs();
-        if dx > 340.0 {
-            continue;
-        }
-        draw_building(b, bi, dx < 150.0, t);
-    }
-}
-
-fn draw_building(b: &Building, bi: usize, detailed: bool, t: f32) {
-    let [sx, h, sz] = b.size;
-    // Facade frame: local x runs along the facade, local z points out toward the road.
-    let n = Vec3::new(b.front.x, 0.0, b.front.y);
-    let u = Vec3::new(-b.front.y, 0.0, b.front.x);
-    let (width, depth) = (sx, sz);
-    let face = Vec3::new(b.pos.x, 0.0, b.pos.y) + n * (depth * 0.5);
-    let m = Mat3 { x: u, y: Y, z: n };
-    // Glass towers, brick blocks and concrete ones.
-    let (body, skin) = match (b.style >> 14) % 4 {
-        0 => (b.body.lerp(Color::rgb(0.42, 0.20, 0.17), 0.65), Tex::Brick),
-        1 => (b.body.lerp(Color::rgb(0.36, 0.34, 0.40), 0.6), Tex::Concrete),
-        _ => (b.body.lerp(Color::rgb(0.10, 0.16, 0.28), 0.5), Tex::Glass),
-    };
-    p::draw_box(Vec3::new(b.pos.x, h * 0.5, b.pos.y), Vec3::new(width, h, depth), &m, body, Mat::Of(skin));
-    // Place a box at (along facade, height, out from facade).
-    let put = |a: f32, y: f32, o: f32, size: Vec3, col: Color, mat: Mat| {
-        p::draw_box(face + u * a + Y * y + n * o, size, &m, col, mat);
-    };
-    let na = neon(b.neon_a);
-    let nb = neon(b.neon_b);
-
-    // The neon lights up the pavement, the road and the wall it hangs on.
-    if detailed {
-        for s in [-1.0f32, 1.0] {
-            p::add_light(face + u * (s * width * 0.45) + Y * 3.5 + n * 2.0, 13.0, na.scale(0.75));
-        }
-        p::add_light(face + Y * (h * 0.62).max(7.0).min(h - 3.0) + n * 5.0, 20.0, nb.scale(0.7));
-    }
-    // Neon corner columns and rooftop edge.
-    for s in [-1.0f32, 1.0] {
-        put(s * (width * 0.5 - 0.35), h * 0.5, 0.2, Vec3::new(0.5, h, 0.4), na, Mat::Glow);
-    }
-    put(0.0, h - 0.25, 0.25, Vec3::new(width, 0.5, 0.5), nb, Mat::Glow);
-
-    // Big glowing sign: outer neon box, dark inner panel, glowing "letters".
-    if width > 13.0 {
-        let sy = (h * 0.62).max(7.0).min(h - 3.0);
-        let flicker = if (b.style >> 5) & 1 == 1 { 0.75 + 0.25 * pulse(t, 7.0 + bi as f32, bi as f32) } else { 1.0 };
-        put(0.0, sy, 0.45, Vec3::new(width * 0.72, 3.6, 0.7), na.scale(flicker), Mat::Glow);
-        put(0.0, sy, 0.85, Vec3::new(width * 0.66, 2.6, 0.2), Color::rgb(0.04, 0.02, 0.09), Mat::Lit);
-        let letters = 3 + (b.style as usize % 3);
-        for i in 0..letters {
-            let a = (i as f32 - (letters as f32 - 1.0) * 0.5) * width * 0.11;
-            let lh = 1.3 + ((b.style >> (8 + i)) & 1) as f32 * 0.6;
-            put(a, sy, 1.0, Vec3::new(width * 0.06, lh, 0.15), nb.scale(flicker), Mat::Glow);
-        }
-    }
-
-    if !detailed {
-        return;
-    }
-    // Lit window rows (about half of them are on).
-    let mut row = 0;
-    let mut y = 4.5;
-    while y < h - 3.0 {
-        if (b.style >> (row % 20)) & 1 == 1 {
-            let c = if row % 3 == 0 { Color::rgb(1.0, 0.85, 0.5) } else { Color::rgb(0.55, 0.8, 1.0) };
-            put(0.0, y, 0.06, Vec3::new(width * 0.82, 0.8, 0.12), c.scale(0.9), Mat::Glow);
-        }
-        row += 1;
-        y += 3.6;
-    }
-    // Optional rooftop extras and a vertical blade sign.
-    if (b.style >> 20) & 1 == 1 {
-        put(-width * 0.5 + 1.0, h * 0.35 + 3.0, 1.6, Vec3::new(0.6, 7.0, 3.0), nb, Mat::Glow);
-    }
-    if (b.style >> 21) & 1 == 1 {
-        p::draw_ball(Vec3::new(b.pos.x, h + width * 0.12, b.pos.y), width * 0.25, na.scale(0.55));
-    }
-    if (b.style >> 22) & 1 == 1 {
-        p::draw_aabb(Vec3::new(b.pos.x, h + 6.0, b.pos.y), Vec3::new(0.8, 12.0, 0.8), nb, Mat::Glow);
     }
 }
 
@@ -1845,6 +1790,9 @@ fn objective(g: &Game) -> String {
             _ => format!("{name}: BEATEN! E at the exit door to leave"),
         };
     }
+    if let Some(r) = &g.wheel.ride {
+        return if r.balloons.is_empty() { "THE BIG WHEEL: lie low and enjoy the view. F = get off".to_owned() } else { format!("THE BIG WHEEL: shoot the gold balloons! {} left. F = get off", r.balloons.len()) };
+    }
     if g.flying && g.open_sky {
         return "OPEN SKY: endless saucers. Chain kills for a combo. Fly back over the map to land".to_owned();
     }
@@ -2430,7 +2378,7 @@ fn draw_title(g: &Game) {
     }
     shadow_text_c(&format!("B: upgrade shop (${})      Q: quit", g.save.money), cx, sz.y * 0.94, 26.0 * s, Color::rgb(0.8, 0.8, 0.9));
     if g.save.high_score > 0 {
-        shadow_text_c(&format!("BEST SCORE  {}", g.save.high_score), cx, sz.y * 0.485, 28.0 * s, YELLOW);
+        shadow_text_c(&format!("BEST SCORE  {}{}", g.save.high_score, proven(g)), cx, sz.y * 0.462, 28.0 * s, YELLOW);
     }
 }
 
@@ -2528,10 +2476,20 @@ fn draw_shop(g: &Game) {
     shadow_text_c(&format!("1-{}: buy      TAB: next page      ENTER: start a run      ESC: title      Q: quit", rows.len()), cx, sz.y * 0.94, 28.0 * s, YELLOW);
 }
 
+/// What to write after the best score: whether its replay passed (see proof.rs). An older
+/// or edited score just has no label, next to the best score that does.
+fn proven(g: &Game) -> String {
+    match g.verified {
+        Some(v) if v == g.save.high_score => "  (verified)".to_owned(),
+        Some(v) => format!("  (best verified: {v})"),
+        None => String::new(),
+    }
+}
+
 fn draw_summary(g: &Game, y: f32) {
     let s = ui_scale();
     let cx = p::screen_size().x * 0.5;
-    let best = if g.new_best { "NEW HIGH SCORE!".to_owned() } else { format!("Best  {}", g.save.high_score) };
+    let best = if g.new_best { format!("NEW HIGH SCORE!{}", proven(g)) } else { format!("Best  {}{}", g.save.high_score, proven(g)) };
     let col = if g.new_best { neon(0).lerp(YELLOW, pulse(g.anim_time, 6.0, 0.0)) } else { Color::rgb(0.8, 0.8, 0.9) };
     shadow_text_c(&format!("SCORE  {}", g.score), cx, y, 46.0 * s, YELLOW);
     shadow_text_c(&best, cx, y + 38.0 * s, 28.0 * s, col);

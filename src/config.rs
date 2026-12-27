@@ -114,3 +114,29 @@ pub const CHIEF_HP: f32 = 12.0;
 /// Seconds at three stars before the chief takes off.
 pub const CHIEF_DELAY: f32 = 8.0;
 pub const CHIEF_SACKS: usize = 12;
+
+// ---- people ----
+/// Strollers along the whole Strip.
+pub const PEOPLE: usize = 64;
+/// How many of the people you hurt call the cops (0.12 = about one in eight).
+pub const PEOPLE_TELL: f32 = 0.12;
+/// Seconds they stay down.
+pub const PEOPLE_DOWN_SECS: f32 = 3.5;
+/// How far a gunshot scares them.
+pub const PEOPLE_SCARE: f32 = 26.0;
+
+// ---- the sights ----
+/// Seconds for one turn of the big wheel.
+pub const WHEEL_SECS: f32 = 60.0;
+pub const WHEEL_BALLOONS: usize = 14;
+pub const BALLOON_CASH: u32 = 30;
+/// For popping every one of them.
+pub const WHEEL_PRIZE: u32 = 300;
+
+// ------------------------------------------------------------ limits ---
+
+/// The highest combo multiplier.
+pub const MAX_COMBO: u32 = 5;
+/// Far beyond any real score or bank balance. A save file asking for more is cut to this.
+pub const MAX_SCORE: u32 = 99_999_999;
+pub const MAX_MONEY: u32 = 99_999_999;

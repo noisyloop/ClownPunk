@@ -13,12 +13,11 @@
 //!
 //! `World` holds the things that never move: collision boxes, buildings,
 //! ramps and props (lamps, palms, barriers...). Dynamic things live elsewhere.
-//! `World` holds the things that never move: collision boxes, buildings and
-//! props (lamps, palms, barriers...). Dynamic things live in other modules.
 use crate::collision::Obb;
 use crate::interior::Theme;
-use crate::math::{Color, Vec2};
+use crate::math::{DetMath, Color, Vec2};
 use crate::platform::{rand_chance, rand_range};
+use crate::sights;
 
 pub const LOT_MIN_X: f32 = -45.0;
 pub const LOT_HALF_Z: f32 = 30.0;
@@ -41,14 +40,14 @@ pub fn off_map(p: Vec2) -> bool {
 }
 
 /// Curvy stretches of the Strip: (start x, end x, amplitude, shape).
-/// shape 0 = one big swerve, shape 1 = an S-bend. Outside these the road is
+/// shape 0 = one big swerve, 1 = an S-bend, 2 = left-right-left. Outside these the road is
 /// straight along z = 0 (the lot exit, the ramp runs and the finish).
 const CURVES: [(f32, f32, f32, u8); 5] = [
-    (120.0, 320.0, 28.0, 0),
-    (420.0, 620.0, 18.0, 1),
-    (720.0, 920.0, -28.0, 0),
-    (1020.0, 1220.0, -18.0, 1),
-    (1320.0, 1420.0, 10.0, 0),
+    (131.0, 325.0, 42.0, 0),
+    (421.0, 625.0, 23.0, 1),
+    (721.0, 925.0, -42.0, 0),
+    (1021.0, 1225.0, 14.0, 2),
+    (1321.0, 1500.0, -19.0, 1),
 ];
 
 /// Lateral offset of the road's centre line at distance `x` along the Strip.
@@ -56,10 +55,12 @@ pub fn road_z(x: f32) -> f32 {
     for &(a, b, amp, kind) in &CURVES {
         if x > a && x < b {
             let t = (x - a) / (b - a);
-            let bump = (std::f32::consts::PI * t).sin().powi(2);
+            let bump = (std::f32::consts::PI * t).dsin();
+            let bump = bump * bump;
             return match kind {
                 0 => amp * bump,
-                _ => amp * (std::f32::consts::TAU * t).sin() * bump,
+                2 => amp * (3.0 * std::f32::consts::PI * t).dsin() * bump,
+                _ => amp * (std::f32::consts::TAU * t).dsin() * bump,
             };
         }
     }
@@ -68,13 +69,29 @@ pub fn road_z(x: f32) -> f32 {
 
 /// Heading of the road at `x` (0 = straight down +X).
 pub fn road_yaw(x: f32) -> f32 {
-    ((road_z(x + 0.25) - road_z(x - 0.25)) / 0.5).atan()
+    ((road_z(x + 0.25) - road_z(x - 0.25)) / 0.5).datan()
 }
 
 /// The point `off` metres to the right of the road's centre line at `x`.
 pub fn road_point(x: f32, off: f32) -> Vec2 {
     let c = Vec2::new(x, road_z(x));
     c + Vec2::from_yaw(road_yaw(x)).right_of() * off
+}
+
+/// How tightly the road bends at `x`: 1 / radius, positive when it turns right.
+fn road_bend(x: f32) -> f32 {
+    (road_yaw(x + 1.0) - road_yaw(x - 1.0)) * 0.5 * road_yaw(x).dcos()
+}
+
+/// How long a straight piece must be to cover `step` metres of x out to `off` metres
+/// from the centre line, so that pieces laid end to end leave no gaps on the outside of a bend.
+pub fn piece_len(x: f32, step: f32, off: f32) -> f32 {
+    step / road_yaw(x).dcos() * (1.0 + off * road_bend(x).abs()) + 0.3
+}
+
+/// Distance from the road's centre line.
+pub fn off_road(p: Vec2) -> f32 {
+    (-22..=22).map(|k| road_point(p.x + k as f32 * 2.0, 0.0).dist(p)).fold(f32::MAX, f32::min)
 }
 
 /// A jump ramp on the dead-straight part of the road (centred on z = 0).
@@ -204,17 +221,17 @@ impl World {
         self.lot_walls = self.statics.clone();
         let s = &mut self.statics;
         // The Strip's side walls (at the back of the sidewalks) follow the road
-        // in 16 m pieces; the end wall closes the finish.
+        // in short pieces; the end wall closes the finish.
         let mut x = STRIP_START + 1.0;
         while x < end_x {
-            let xm = x + 8.0;
+            let xm = x + 5.0;
             let yaw = road_yaw(xm);
             let n = Vec2::from_yaw(yaw).right_of();
             for side in [-1.0f32, 1.0] {
                 let c = road_point(xm, 0.0) + n * (side * (SIDE_WALL_Z + 0.5));
-                s.push(Obb::new(c, Vec2::new(8.8, 0.5), yaw, 40.0));
+                s.push(Obb::new(c, Vec2::new(piece_len(xm, 10.0, SIDE_WALL_Z) * 0.5, 0.5), yaw, 40.0));
             }
-            x += 16.0;
+            x += 10.0;
         }
         s.push(Obb::aabb(end_x + 1.0, 0.0, 1.0, SIDE_WALL_Z + 1.0, 40.0));
         let _ = mid;
@@ -223,12 +240,13 @@ impl World {
     /// Every door gets a different activity, in a random order down the Strip
     /// (if there are ever more doors than activities, the list starts over).
     fn deal_door_themes(&mut self) {
-        let mut order = Theme::ALL.to_vec();
+        let mut order: Vec<Theme> = Theme::ALL.into_iter().filter(|t| *t != Theme::Sphere).collect();
         for i in (1..order.len()).rev() {
             let j = (rand_range(0.0, (i + 1) as f32) as usize).min(i);
             order.swap(i, j);
         }
-        let mut by_x: Vec<usize> = (0..self.doors.len()).collect();
+        // (The Sphere has a door of its own.)
+        let mut by_x: Vec<usize> = (0..self.doors.len()).filter(|i| self.doors[*i].theme != Theme::Sphere).collect();
         by_x.sort_by(|a, b| self.doors[*a].pos.x.partial_cmp(&self.doors[*b].pos.x).unwrap());
         for (rank, di) in by_x.into_iter().enumerate() {
             let theme = order[rank % order.len()];
@@ -243,29 +261,67 @@ impl World {
         // turned to follow the bends in the road.
         for side in [-1.0f32, 1.0] {
             let mut x = STRIP_START + 4.0;
+            let mut widest = f32::MAX;
             // Every so often a building gets a door: one per activity, spread evenly
             // down the Strip and alternating sides.
-            let n_doors = Theme::ALL.len();
+            let n_doors = Theme::ALL.len() - 1;
             let span = (FINISH_X - 70.0) - (STRIP_START + 90.0);
             let slot = |k: usize| STRIP_START + 90.0 + span * k as f32 / (n_doors - 1) as f32;
             let mut next_k = if side > 0.0 { 0 } else { 1 };
             let mut next_door = slot(next_k);
             while x < FINISH_X + 40.0 {
                 // A door needs 17 m of front, so don't roll a narrow one when it's due.
-                let width = rand_range(if x + 8.5 >= next_door { 17.0 } else { 15.0 }, 27.0);
+                let mut width = rand_range(if x + 8.5 >= next_door { 17.0 } else { 15.0 }, 27.0);
+                width = width.min(widest);
+                // The sights stand in gaps between the buildings.
+                let (gap_side, gap0, gap1) = if side > 0.0 { sights::WHEEL_GAP } else { sights::ORB_GAP };
+                debug_assert_eq!(gap_side, side);
+                if x < gap1 && x + width > gap0 {
+                    width = gap0 - x;
+                    if width < 9.0 {
+                        x = gap1;
+                        continue;
+                    }
+                }
+                // On the inside of a bend there is less room than along the road, outside more.
+                let room = |x: f32| (1.0 - side * (SIDE_WALL_Z + 2.5) * road_bend(x)).clamp(0.3, 2.0);
+                if room(x + 8.0) < 0.6 {
+                    width = width.min(17.0);
+                }
                 let depth = rand_range(18.0, 30.0);
                 let height = rand_range(16.0, 52.0);
-                let xc = x + width * 0.5;
+                let step = |x: f32| width * road_yaw(x).dcos() / room(x);
+                let xc = x + step(x + 8.0) * 0.5;
                 let yaw = road_yaw(xc);
                 let n = Vec2::from_yaw(yaw).right_of();
                 // A little extra clearance so a building on the inside of a bend
                 // never pokes onto the sidewalk.
-                let pos = road_point(xc, 0.0) + n * (side * (SIDE_WALL_Z + 2.5 + depth * 0.5));
                 let front = n * (-side);
+                let mut back = 0.0;
+                let at = |back: f32| road_point(xc, 0.0) - front * (SIDE_WALL_Z + 2.5 + back + depth * 0.5);
+                let pokes = |back: f32| [-1.0f32, 1.0].iter().any(|s| off_road(at(back) + front * (depth * 0.5) + front.right_of() * (s * width * 0.5)) < SIDE_WALL_Z + 1.2);
+                while back < 12.0 && pokes(back) {
+                    back += 0.5;
+                }
+                let pos = at(back);
+                // On a bend it may still lean into the gap: try a narrower one, or start further on.
+                let reach = width * 0.5 * yaw.dcos().abs() + depth * 0.5 * yaw.dsin().abs();
+                if pos.x - reach < gap1 && pos.x + reach > gap0 {
+                    if pos.x > (gap0 + gap1) * 0.5 {
+                        x += 1.0;
+                    } else {
+                        widest = width - 2.0;
+                        if widest < 9.0 {
+                            (x, widest) = (gap1, f32::MAX);
+                        }
+                    }
+                    continue;
+                }
+                widest = f32::MAX;
                 if next_k < n_doors && xc >= next_door && width >= 17.0 {
                     self.doors.push(Door {
                         // The wall's inner face is at SIDE_WALL_Z; stand just in front of it.
-                        pos: pos + front * (depth * 0.5 + 2.7),
+                        pos: road_point(xc, 0.0) - front * (SIDE_WALL_Z - 0.2),
                         front,
                         building: self.buildings.len(),
                         theme: Theme::Casino, // dealt out below
@@ -275,9 +331,11 @@ impl World {
                     next_door = if next_k < n_doors { slot(next_k) } else { f32::MAX };
                 }
                 self.add_building(pos, front, width, depth, height);
-                x += width * yaw.cos().max(0.6) + rand_range(0.0, 1.5);
+                x = xc + step(xc) * 0.5 + rand_range(0.0, 1.2);
             }
         }
+        self.doors.push(Door { pos: sights::orb_door(), front: Vec2::new(0.0, 1.0), building: 0, theme: Theme::Sphere, name: Theme::Sphere.names()[0] });
+        self.statics.extend(sights::orb_solids());
         self.deal_door_themes();
         // Dull backdrop blocks around the parking lot so it isn't an empty void.
         for side in [-1.0f32, 1.0] {
@@ -344,7 +402,8 @@ impl World {
             x += 26.0;
         }
         // Keep the way into every building open.
-        let doors: Vec<Vec2> = self.doors.iter().map(|d| d.pos + d.front * 2.0).collect();
+        let mut doors: Vec<Vec2> = self.doors.iter().map(|d| d.pos + d.front * 2.0).collect();
+        doors.push(sights::WHEEL_SPOT);
         self.props.retain(|p| doors.iter().all(|d| d.dist(p.pos) > 5.0));
     }
 

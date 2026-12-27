@@ -40,7 +40,7 @@ impl Game {
         let mut x = world::STRIP_START + 65.0;
         while x < world::FINISH_X - 120.0 {
             if let Some((pos, front)) = self.kerb(x, side) {
-                let a = Atm { pos, yaw: front.y.atan2(front.x), hp: ATM_HP };
+                let a = Atm { pos, yaw: front.y.datan2(front.x), hp: ATM_HP };
                 self.world.statics.push(a.obb());
                 self.street.atms.push(a);
             }
@@ -59,7 +59,7 @@ impl Game {
         let first = self.save.starter == 0;
         let cash = heist::presents(&mut self.save, day);
         if cash > 0 {
-            save::store(&self.save);
+            self.save_dirty = true;
             self.present = if first { format!("STARTER PACK: ${cash} and a pocketful of gadgets!") } else { format!("DAILY GIFT: ${cash}. Welcome back!") };
         }
     }
@@ -68,7 +68,7 @@ impl Game {
     pub(super) fn pick_difficulty(&mut self, input: &Input) {
         if let Some(d) = (input.weapon as usize).checked_sub(1).and_then(|i| Difficulty::ALL.get(i)) {
             self.save.difficulty = *d;
-            save::store(&self.save);
+            self.save_dirty = true;
             self.play(Sfx::Switch, 0.5);
         }
     }
@@ -82,7 +82,7 @@ impl Game {
     /// Throw `n` sacks of money into the air from `at`, roughly toward `to`.
     pub(super) fn spill(&mut self, at: Vec3, to: Vec2, n: usize) {
         for _ in 0..n {
-            let v = Vec2::from_yaw(to.y.atan2(to.x) + rand_range(-0.9, 0.9)) * rand_range(2.0, 5.5);
+            let v = Vec2::from_yaw(to.y.datan2(to.x) + rand_range(-0.9, 0.9)) * rand_range(2.0, 5.5);
             self.street.spills.push(Spill { pos: at, vel: Vec3::from_xz(v, rand_range(4.0, 7.5)) });
         }
         self.play(Sfx::Cash, 0.9);
@@ -113,6 +113,7 @@ impl Game {
             return;
         }
         self.tally.atms += 1;
+        self.panic(pos, PEOPLE_SCARE);
         self.score += 50;
         self.booms.push(Boom { pos: Vec3::from_xz(pos, 1.5), ttl: BOOM_TTL, size: 0.6 });
         self.sfx_at(Sfx::Boom, Vec3::from_xz(pos, 1.5), 0.6);
@@ -122,7 +123,7 @@ impl Game {
         self.say("JACKPOT! Grab the cash before the cops get here!", 3.0);
     }
 
-    fn pay_street(&mut self, cash: u32, at: Vec3, text: &'static str) {
+    pub(super) fn pay_street(&mut self, cash: u32, at: Vec3, text: &'static str) {
         self.bag.cash += cash; // loose change weighs nothing
         self.play(Sfx::Cash, 0.8);
         self.popups.push(Popup { pos: at, text, ttl: 0.9 });
@@ -334,6 +335,7 @@ impl Game {
             let near = |q: Vec2| (0.0..2.2).contains(&at.y) && q.dist(at.xz()) < 0.85;
             let cop = self.cops.iter().position(|c| c.up() && near(c.pos));
             let zombie = self.zombies.iter().position(|z| z.state == ZState::Walking && near(z.pos));
+            let person = self.people.iter().position(|p| p.up() && near(p.pos));
             let wall = at.y <= 0.05 || boxes.iter().any(|o| o.ray(from, step.norm(), len).is_some());
             if let Some(f) = face {
                 self.pay_street(PIE_CASH, f + Vec3::new(0.0, 1.0, 0.0), "SPLAT! +$20");
@@ -347,8 +349,10 @@ impl Game {
                 let push = self.street.pies[i].vel.xz().norm() * 5.0;
                 self.zombies[z].kill(push);
                 self.zombie_down();
+            } else if let Some(i) = person {
+                self.hurt_person(i, Vec2::ZERO, "SPLAT!");
             }
-            if face.is_some() || cop.is_some() || zombie.is_some() || wall {
+            if face.is_some() || person.is_some() || cop.is_some() || zombie.is_some() || wall {
                 self.sfx_at(Sfx::Splat, at, 0.7);
                 self.street.pies.swap_remove(i);
             } else {
@@ -383,7 +387,7 @@ impl Game {
             let s = &self.street.stands[i];
             // Step back, facing the faces, but stay clear of the truck's lane.
             self.player.pos = s.pos + s.front * 5.0;
-            self.player.yaw = (-s.front.y).atan2(-s.front.x);
+            self.player.yaw = (-s.front.y).datan2(-s.front.x);
             self.player.pitch = 0.2;
             self.player.vel = Vec2::ZERO;
             self.say("PIE TIME! Click to throw. Lead the faces a little!", 3.0);

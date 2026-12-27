@@ -8,7 +8,7 @@
 //! Turning rotates the heading, instantly creating sideways velocity, which is
 //! what makes carving feel slidey.
 use crate::collision::{resolve_circle, Obb};
-use crate::math::{approach, Vec2, Vec3};
+use crate::math::{DetMath, approach, Vec2, Vec3};
 use crate::platform::{rand_range, Input};
 
 pub const RADIUS: f32 = 0.5;
@@ -92,14 +92,14 @@ impl Player {
     }
 
     pub fn look_dir(yaw: f32, pitch: f32) -> Vec3 {
-        Vec3::new(pitch.cos() * yaw.cos(), pitch.sin(), pitch.cos() * yaw.sin())
+        Vec3::new(pitch.dcos() * yaw.dcos(), pitch.dsin(), pitch.dcos() * yaw.dsin())
     }
 
     /// Cartoon pistol wobble: a slow sway that gets worse the faster you skate.
     /// Used for both the on-screen gun and the actual shot direction.
     pub fn wobble(&self) -> (f32, f32) {
         let amp = 0.012 + 0.0025 * self.speed();
-        ((self.sway_t * 2.3).sin() * amp, (self.sway_t * 3.1 + 1.0).cos() * amp)
+        ((self.sway_t * 2.3).dsin() * amp, (self.sway_t * 3.1 + 1.0).dcos() * amp)
     }
 
     /// Direction a bullet actually leaves the gun (sway + a little random spread).
@@ -162,7 +162,7 @@ impl Player {
         // 4) Grip: bleed sideways speed. Some of it is converted to forward
         //    speed so carving doesn't kill all your momentum.
         let grip = if grounded { 3.2 } else { 0.4 };
-        let lost = vr * (1.0 - (-grip * dt).exp());
+        let lost = vr * (1.0 - (-grip * dt).dexp());
         vr -= lost;
         vf += lost.abs() * 0.35 * if vf >= 0.0 { 1.0 } else { -1.0 };
 

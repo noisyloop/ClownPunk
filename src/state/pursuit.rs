@@ -57,6 +57,7 @@ impl Game {
         let my_y = self.drive.map_or(0.0, |ci| self.cars[ci].y);
         let slow = my_vel.len() < DRAG_SPEED;
         let boxes: Vec<Obb> = self.pursuit.cruisers.iter().map(|c| c.car.obb()).collect();
+        let riding = self.wheel.ride.is_some();
         let mut out = Vec::new();
         let mut rams = 0;
         let mut takedown = None;
@@ -66,7 +67,7 @@ impl Game {
             avoid.extend(boxes.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, b)| *b));
             let mut solid = avoid.clone();
             solid.extend(mine);
-            c.sees = stars > 0 && c.stun <= 0.0 && dist < 45.0 && !street::smoke_between(&self.street.smoke, c.car.pos, at) && {
+            c.sees = stars > 0 && !riding && c.stun <= 0.0 && dist < 45.0 && !street::smoke_between(&self.street.smoke, c.car.pos, at) && {
                 let from = Vec3::from_xz(c.car.pos, 1.6);
                 let d = Vec3::from_xz(at, head) - from;
                 avoid.iter().all(|o| o.ray(from, d.norm(), d.len()).is_none())
@@ -138,7 +139,8 @@ impl Game {
     // ------------------------------------------------------------ chief ---
 
     fn update_chief(&mut self, at: Vec2, dt: f32) {
-        let stars = self.wanted.stars;
+        // He gives up on somebody riding the big wheel.
+        let stars = if self.wheel.ride.is_some() { 0 } else { self.wanted.stars };
         if self.pursuit.chief.is_none() {
             self.pursuit.chief_t = if stars >= 3 { self.pursuit.chief_t + dt } else { 0.0 };
             if self.pursuit.chief_down || self.pursuit.chief_t < CHIEF_DELAY {
@@ -178,7 +180,7 @@ impl Game {
         if let Some(p) = bang {
             self.booms.push(Boom { pos: Vec3::from_xz(p, 0.6), ttl: BOOM_TTL, size: 1.3 });
             self.sfx_at(Sfx::Boom, Vec3::from_xz(p, 0.6), 0.8);
-            if at.dist(p) < pursuit::BOMB_R && !self.flying {
+            if at.dist(p) < pursuit::BOMB_R && !self.flying && self.wheel.ride.is_none() {
                 if driving {
                     self.dent();
                 } else if self.player.hurt((at - p).norm()) {

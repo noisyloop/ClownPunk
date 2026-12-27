@@ -14,7 +14,7 @@
 //!     and a landing assist straightens the car out along the road, so a jump
 //!     always ends on the road facing the right way.
 use crate::collision::{resolve_circle, Obb};
-use crate::math::{angle_diff, approach, Color, Vec2};
+use crate::math::{DetMath, angle_diff, approach, Color, Vec2};
 use crate::platform::Input;
 use crate::world::{self, World};
 
@@ -204,11 +204,11 @@ impl Car {
         }
         // Visual nose angle: along the ramp, or along the flight path.
         let target = if self.airborne {
-            (self.vy / self.speed.abs().max(6.0)).atan().clamp(-0.55, 0.55)
+            (self.vy / self.speed.abs().max(6.0)).datan().clamp(-0.55, 0.55)
         } else {
             let f = self.forward();
             let slope = (world.ground_height(self.pos + f * 0.9) - world.ground_height(self.pos - f * 0.9)) / 1.8;
-            (slope * self.speed.signum()).atan()
+            (slope * self.speed.signum()).datan()
         };
         self.pitch = approach(self.pitch, target, 5.0 * dt);
     }

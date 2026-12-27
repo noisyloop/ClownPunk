@@ -29,10 +29,11 @@ pub enum Theme {
     PetShop,
     Museum,
     Jewelry,
+    Sphere,
 }
 
 impl Theme {
-    pub const ALL: [Theme; 14] = [
+    pub const ALL: [Theme; 15] = [
         Theme::Casino,
         Theme::Club,
         Theme::Arcade,
@@ -47,6 +48,7 @@ impl Theme {
         Theme::PetShop,
         Theme::Museum,
         Theme::Jewelry,
+        Theme::Sphere,
     ];
 
     /// Half the floor size (x = length, z = width).
@@ -66,6 +68,7 @@ impl Theme {
             Theme::PetShop => Vec2::new(30.0, 20.0),
             Theme::Museum => Vec2::new(34.0, 22.0),
             Theme::Jewelry => Vec2::new(26.0, 17.0),
+            Theme::Sphere => Vec2::new(24.0, 24.0),
         }
     }
     /// Zombies waiting inside when you walk in (only the casino heist starts with any).
@@ -92,6 +95,7 @@ impl Theme {
             Theme::PetShop => 5,
             Theme::Museum => 3,
             Theme::Jewelry => 1,
+            Theme::Sphere => 2,
         }
     }
     pub fn names(self) -> &'static [&'static str] {
@@ -110,6 +114,7 @@ impl Theme {
             Theme::PetShop => &["RUBBER CHICKEN PETS", "CLUCK STOP PET SHOP", "BAWK BAWK PETS"],
             Theme::Museum => &["MUSEUM OF CLOWNS", "HALL OF HONKS", "THE RED NOSE GALLERY"],
             Theme::Jewelry => &["ICE ICE CLOWN", "BLING RING JEWELS", "CARATS & CREAM"],
+            Theme::Sphere => &["THE HONKOSPHERE"],
         }
     }
 }
@@ -270,9 +275,12 @@ pub const JEWEL_CASES: [(f32, f32); 14] = [
     (6.0, 0.0), (6.0, 10.0), (14.0, -10.0), (14.0, 0.0), (14.0, 10.0), (21.0, -5.0), (21.0, 5.0),
 ];
 
+/// The Sphere: how big the dome screen is.
+pub const DOME_R: f32 = 26.2;
+
 pub fn build(theme: Theme) -> Built {
     let half = theme.half();
-    let height = 11.0;
+    let height = if theme == Theme::Sphere { DOME_R } else { 11.0 };
     let mut f: Vec<Furn> = Vec::new();
     let n = theme.neon();
     let mut put = |x: f32, z: f32, yaw: f32, kind: FurnKind, col: usize, h: Vec2| {
@@ -445,6 +453,18 @@ pub fn build(theme: Theme) -> Built {
                 put(x, z, 0.0, FurnKind::Display, i, Vec2::new(0.6, 1.2));
             }
         }
+        Theme::Sphere => {
+            // Rows of seats either side of a wide aisle, and a stage at the far end.
+            for (k, x) in [-10.0, -5.0, 0.0, 5.0].into_iter().enumerate() {
+                for z in [-12.5, -8.5, 8.5, 12.5] {
+                    add!(x, z, 0.0, FurnKind::Sofa, k);
+                }
+            }
+            add!(16.0, 0.0, std::f32::consts::PI, FurnKind::Booth, 2);
+            for z in [-5.0, 5.0] {
+                add!(16.5, z, std::f32::consts::PI, FurnKind::Speaker, 0);
+            }
+        }
     }
 
     let mut solids: Vec<Obb> = Vec::new();
@@ -454,6 +474,13 @@ pub fn build(theme: Theme) -> Built {
     solids.push(Obb::aabb(cx + half.x + 1.0, cz, 1.0, half.y + 2.0, height + 1.0));
     solids.push(Obb::aabb(cx, cz - half.y - 1.0, half.x + 2.0, 1.0, height + 1.0));
     solids.push(Obb::aabb(cx, cz + half.y + 1.0, half.x + 2.0, 1.0, height + 1.0));
+    if theme == Theme::Sphere {
+        // The room is round: cut the corners.
+        for k in 0..4 {
+            let a = std::f32::consts::FRAC_PI_4 + k as f32 * HALF_PI;
+            solids.push(Obb::new(CENTRE + Vec2::from_yaw(a) * (half.x + 1.0), Vec2::new(1.0, 12.0), a, height + 1.0));
+        }
+    }
     for fu in &f {
         let (h, ht) = fu.footprint(height);
         // Footprints are given for yaw 0 (x along the front); turn them with the piece.

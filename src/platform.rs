@@ -266,15 +266,7 @@ pub fn toggle_music() {
 
 // ---------------------------------------------------------------- random ---
 
-pub fn seed_rng() {
-    mq::rand::srand((mq::miniquad::date::now() * 1000.0) as u64);
-}
-pub fn rand_range(lo: f32, hi: f32) -> f32 {
-    mq::rand::gen_range(lo, hi)
-}
-pub fn rand_chance(p: f32) -> bool {
-    rand_range(0.0, 1.0) < p
-}
+pub use crate::rng::{rand_chance, rand_range};
 
 // ---------------------------------------------------------------- camera ---
 
@@ -389,6 +381,12 @@ impl Mat {
 pub fn draw_box(center: Vec3, size: Vec3, rot: &Mat3, color: Color, mat: Mat) {
     let (tex, kind) = mat.parts();
     with_gfx(|g| g.boxy(center, size, rot, color, tex, kind));
+}
+
+/// A flat rectangle around `center` with half-sizes `u` and `v`.
+pub fn draw_panel(center: Vec3, u: Vec3, v: Vec3, color: Color, mat: Mat) {
+    let (tex, kind) = mat.parts();
+    with_gfx(|g| g.panel(center, u, v, color, tex, kind));
 }
 
 /// A smooth ellipsoid: `radii` are the half-sizes along the model axes, `rot`
