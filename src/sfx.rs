@@ -141,8 +141,13 @@ pub fn render(s: Sfx) -> Vec<f32> {
     let mut lp = 0.0f32;
     match s {
         Sfx::Pistol => {
-            let mut sw = Sweep::new(900.0, 160.0, 0.1);
-            gen(0.14, move |t| (nz.next() * 0.7 + sw.at(t) * 0.5) * exp(t, 0.03))
+            // A crack, a thump, and a hint of a honk.
+            let mut sw = Sweep::new(170.0, 48.0, 0.14);
+            let mut honk = Sweep::new(520.0, 390.0, 0.12);
+            gen(0.24, move |t| {
+                let bang = nz.next() * 0.75 * exp(t, 0.022) + sw.at(t) * 0.8 * exp(t, 0.06);
+                (bang + honk.square(t) * 0.16 * (t / 0.02).min(1.0) * exp(t, 0.07)).clamp(-1.0, 1.0)
+            })
         }
         Sfx::Cannon => {
             let mut sw = Sweep::new(820.0, 220.0, 0.12);

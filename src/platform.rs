@@ -48,6 +48,11 @@ fn window_icon() -> mq::miniquad::conf::Icon {
     }
 }
 
+/// F3: show how many pictures a second you get.
+pub fn rate_key() -> bool {
+    mq::input::is_key_pressed(mq::input::KeyCode::F3)
+}
+
 /// Finish the frame (presents, polls OS events). Call once per loop iteration.
 pub async fn next_frame() {
     mq::window::next_frame().await;
@@ -394,6 +399,12 @@ pub fn draw_panel(center: Vec3, u: Vec3, v: Vec3, color: Color, mat: Mat) {
 pub fn draw_blob(center: Vec3, radii: Vec3, rot: &Mat3, color: Color, mat: Mat) {
     let (tex, kind) = mat.parts();
     with_gfx(|g| g.blob(center, radii, rot, color, tex, kind));
+}
+
+/// A round tube from `a` to `b`, `ra` thick at one end and `rb` at the other.
+pub fn draw_tube(a: Vec3, b: Vec3, ra: f32, rb: f32, color: Color, mat: Mat) {
+    let (tex, kind) = mat.parts();
+    with_gfx(|g| g.tube([a, b], [ra, rb], color, tex, kind));
 }
 
 /// Axis-aligned convenience wrapper.

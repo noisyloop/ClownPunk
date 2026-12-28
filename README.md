@@ -64,7 +64,7 @@ the same on every computer).
 </p>
 <p align="center">
   <img src="docs/skate.png" alt="Skating down the neon Strip and shooting a zombie" width="720"><br>
-  <sub>Skating the neon Strip, shooting zombies with the wobbly pistol.</sub>
+  <sub>Skating the neon Strip, shooting zombies with the Honker.</sub>
 </p>
 <p align="center">
   <img src="docs/drive.png" alt="Driving a car through a zombie" width="720"><br>
@@ -99,7 +99,8 @@ Linux only. Unpack and run `clownpunk`:
 
 | System | Download |
 |--------|----------|
-| Linux (64-bit) | [clownpunk-0.12.1-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.12.1-linux-x64.zip) (0.12.1, newest: no more stray lines on signs and in the sky) |
+| Linux (64-bit) | [clownpunk-0.13.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.13.0-linux-x64.zip) (0.13.0, newest: smooth motion on every screen, the Honker) |
+| Linux (64-bit) | [clownpunk-0.12.1-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.12.1-linux-x64.zip) (0.12.1, no more stray lines on signs and in the sky) |
 | Linux (64-bit) | [clownpunk-0.12.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.12.0-linux-x64.zip) (0.12.0, recorded runs, verified scores and `--verify`) |
 | Linux (64-bit) | [clownpunk-0.11.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.11.0-linux-x64.zip) (0.11.0, new graphics, people, the big wheel, the Sphere) |
 | Linux (64-bit) | [clownpunk-0.9.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.9.0-linux-x64.zip) (0.9.0, difficulty, street life, police cars, gadgets) |
@@ -141,7 +142,7 @@ turn the music off.
 | **A** / **D**          | carve left / right                         | steer                   |
 | **Mouse**              | look (yaw + pitch); yaw also turns the board | look around the cabin |
 | **Space**              | ollie (small hop)                          | -                       |
-| **Left click**         | shoot the pistol                           | -                       |
+| **Left click**         | shoot the Honker                           | -                       |
 | **Shift** (hold)       | turbo: a burst of speed (tank drains, then refills) | nitro: far past top speed, works in the air too |
 | **Right click** / **G**| **clown lasers** (when the power bar is full) | same, from the car   |
 | **E**                  | get into the nearest car, board the parked UFO, use what you stand next to | honk |
@@ -151,6 +152,7 @@ turn the music off.
 | **R**                  | restart (pause, Game Over and Win screens) | same                    |
 | **M**                  | music on / off                             | same                    |
 | **V**                  | graphics: high / low (try low if the game stutters; it's remembered) | same |
+| **F3**                 | show the frame rate                        | same                    |
 | **Q**                  | launch the drone (in menus: quit)          | -                       |
 | **B**                  | shop (title and end screens; **Tab** turns the page, number keys buy) | same |
 
@@ -451,6 +453,7 @@ Try it on `tests/sample.replay`.
 | `src/render.rs` | Draws the scene, first-person hands/board/dashboard, HUD and menus, using only `platform`. `src/render/street.rs` holds the street and police pictures. |
 | `src/render/buildings.rs` | The **hotels and casinos**: windows, balconies, entrances, video walls, roofs and signs. |
 | `src/render/letters.rs` | The **neon lettering** on signs. |
+| `src/render/hands.rs` | **What you see of yourself** on the board: gloves, shoes and the Honker, your gun. |
 | `src/render/dress.rs` | What decorates the **rooms**: panelling, pictures, lamps, chandeliers, plants. |
 | `src/render/sights.rs`, `src/render/people.rs` | The wheel, the Sphere's picture shows, and the people. |
 | `src/platform.rs` | **The only file that calls macroquad** (with its renderer below). Window, input, camera, drawing, random. |
@@ -461,6 +464,7 @@ Try it on `tests/sample.replay`.
 | `src/activity.rs` | The **mini-game behind every door** (dance-off, barista rush, bowling, laser maze...): one small state machine per activity, fed by the game each tick. |
 | `src/sfx.rs` | The **sound effects** (shots, booms, shield, pickups...), synthesised at startup. |
 | `src/replay.rs` | **Replays**: recording, the file format, and `--verify`. |
+| `src/state/smooth.rs` | **Smooth motion**: draws everything part of the way between two ticks, without the simulation noticing. |
 | `src/state/record.rs` | The **fingerprint** that shows two runs are the same, and a robot player for the tests. |
 | `src/proof.rs` | Keeps the replay of your best score and checks it in the background. |
 | `src/rng.rs` | The game's own **random numbers**: one seed, one run. |

@@ -19,6 +19,7 @@
 mod crime;
 mod pursuit;
 pub mod record;
+pub mod smooth;
 mod sights;
 mod street;
 use crate::activity::{Activity, Ctx, Event};
