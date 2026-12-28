@@ -55,6 +55,22 @@ struct Facade {
     far: f32,
 }
 
+/// A sign with words `tall` metres high, or a video wall if it has none.
+struct Sign {
+    text: Option<(&'static str, f32)>,
+    y: f32,
+    h: f32,
+}
+
+impl Sign {
+    /// Would something between these heights stick out through the sign?
+    fn covers(&self, low: f32, high: f32) -> bool {
+        high > self.y - self.h * 0.5 - 0.4 && low < self.y + self.h * 0.5 + 0.4
+    }
+}
+
+const SCREEN_H: f32 = 8.0;
+
 impl Facade {
     fn new(b: &Building, bi: usize, far: f32) -> Facade {
         let n = Vec3::new(b.front.x, 0.0, b.front.y);
@@ -72,6 +88,29 @@ impl Facade {
     fn pane(&self, a: f32, y: f32, o: f32, w: f32, h: f32, col: Color, mat: Mat) {
         p::draw_panel(self.at(a, y, o), self.u * (w * 0.5), Y * (h * 0.5), col, mat);
     }
+    /// How clearly to draw small trim: 1 up close, fading to 0 at `end` metres. Trim that
+    /// is thinner than a pixel breaks up into crawling lines, so it blends into the wall
+    /// before it gets that small, and nothing pops in as you fly closer.
+    fn detail(&self, end: f32) -> f32 {
+        ((end - self.far) / (end * 0.6)).clamp(0.0, 1.0)
+    }
+    /// A neon tube at least as thick as a pixel, however far away it is.
+    fn tube(&self, thick: f32) -> f32 {
+        thick.max(self.far * 0.003)
+    }
+    /// The big sign or video wall on the front.
+    fn sign(&self, door: Option<Theme>, width: f32, step: f32) -> Option<Sign> {
+        if door.is_some() || (width > 13.0 && self.dice(2.0) < 0.62) {
+            let text = door.map_or(WORDS[(self.dice(3.0) * WORDS.len() as f32) as usize % WORDS.len()], word);
+            let tall = ((width * 0.74) / wide(text)).min(2.7);
+            let h = tall + 1.7;
+            Some(Sign { text: Some((text, tall)), y: (step * 0.5).clamp(9.3 + h * 0.5, 15.0).min(step - h * 0.5 - 0.5), h })
+        } else if step > 20.0 && width > 13.0 {
+            Some(Sign { text: None, y: (step * 0.55).min(17.0), h: SCREEN_H })
+        } else {
+            None
+        }
+    }
     fn dice(&self, k: f32) -> f32 {
         hash01(self.seed + k * 1.37)
     }
@@ -88,22 +127,23 @@ impl Facade {
         };
         // Tall ones step in towards the top.
         let step = if h > 32.0 { h * (0.55 + 0.2 * self.dice(1.0)) } else { h };
+        let sign = self.sign(door, width, step);
         self.put(0.0, step * 0.5, -depth * 0.5, Vec3::new(width, step, depth), body, Mat::Of(skin));
-        self.windows(width, 7.0, step - 1.6, 0.0, kind, near, body);
+        self.windows(width, 7.0, step - 1.6, 0.0, kind, near, body, sign.as_ref());
         if step < h {
             let (w2, back) = (width * 0.74, 2.2);
             self.put(0.0, (step + h) * 0.5, -depth * 0.5 - 1.0, Vec3::new(w2, h - step, depth - 2.4), body.scale(1.08), Mat::Of(skin));
-            self.windows(w2, step + 1.6, h - 1.4, -back, kind, near, body);
-            self.put(0.0, step + 0.1, 0.1, Vec3::new(width + 0.1, 0.35, 0.3), nb, Mat::Glow);
+            self.windows(w2, step + 1.6, h - 1.4, -back, kind, near, body, sign.as_ref());
+            self.put(0.0, step + 0.1, 0.1, Vec3::new(width + 0.1, self.tube(0.35), 0.3), nb, Mat::Glow);
         }
         let top_w = if step < h { width * 0.74 } else { width };
         let top_o = if step < h { -2.1 } else { 0.0 };
-        self.put(0.0, h - 0.1, top_o + 0.15, Vec3::new(top_w + 0.2, 0.4, 0.35), na, Mat::Glow);
+        self.put(0.0, h - 0.1, top_o + 0.15, Vec3::new(top_w + 0.2, self.tube(0.4), 0.35), na, Mat::Glow);
         // Neon up the corners of some, stone up the others.
         for s in [-1.0f32, 1.0] {
             let a = s * (width * 0.5 - 0.35);
             if (b.style >> 3) & 1 == 1 {
-                self.put(a, step * 0.5, 0.15, Vec3::new(0.28, step, 0.3), na, Mat::Glow);
+                self.put(a, step * 0.5, 0.15, Vec3::new(self.tube(0.28), step, 0.3), na, Mat::Glow);
             } else {
                 self.put(a, step * 0.5, 0.1, Vec3::new(0.9, step, 0.4), body.scale(1.35), Mat::Of(Tex::Concrete));
             }
@@ -116,12 +156,12 @@ impl Facade {
             self.street_level(width, door.is_some(), body, na, nb, t);
             self.roof(b, h, top_w, depth, na, nb, t);
         }
-        self.signs(b, door, width, step, na, nb, t);
+        self.signs(b, sign, width, step, na, nb, t);
     }
 
     /// Rows and rows of windows, some with somebody in.
     #[allow(clippy::too_many_arguments)]
-    fn windows(&self, width: f32, y0: f32, y1: f32, o: f32, kind: u32, near: bool, body: Color) {
+    fn windows(&self, width: f32, y0: f32, y1: f32, o: f32, kind: u32, near: bool, body: Color, sign: Option<&Sign>) {
         let (pitch, floor, w, h) = match kind {
             0 => (2.5, 3.4, 1.25, 1.75),
             1 => (3.3, 3.5, 2.2, 1.9),
@@ -130,6 +170,9 @@ impl Facade {
         let cols = (((width - 1.8) / pitch) as i32).max(1);
         let rows = ((y1 - y0) / floor) as i32;
         let close = self.far < 75.0;
+        let (fine, bold) = (self.detail(75.0), self.detail(150.0));
+        let stone = |k: f32| body.lerp(body.scale(k), fine);
+        let steel = |c: Color| body.lerp(c, bold * 0.45);
         for r in 0..rows {
             let y = y0 + (r as f32 + 0.5) * floor;
             for c in 0..cols {
@@ -147,7 +190,8 @@ impl Facade {
                     self.pane(a, y, o + 0.05, w, h, col.scale(0.42 + 0.75 * k), Mat::Glow);
                     if close {
                         // Half-open curtains and a sash.
-                        let shade = col.scale(0.22);
+                        let pane = col.scale(0.42 + 0.75 * k);
+                        let shade = pane.lerp(col.scale(0.22), fine);
                         self.pane(a - w * 0.38, y, o + 0.07, w * 0.24, h, shade, Mat::Glow);
                         self.pane(a + w * 0.38, y, o + 0.07, w * 0.24, h, shade, Mat::Glow);
                     }
@@ -155,26 +199,23 @@ impl Facade {
                     self.pane(a, y, o + 0.05, w, h, Color::rgb(0.09, 0.12, 0.18), Mat::Of(Tex::Glass));
                 }
                 if close && kind < 2 {
-                    self.put(a, y - h * 0.5 - 0.08, o + 0.12, Vec3::new(w + 0.3, 0.16, 0.3), body.scale(1.7), Mat::Of(Tex::Concrete));
-                    self.put(a, y + h * 0.5 + 0.1, o + 0.08, Vec3::new(w + 0.2, 0.2, 0.18), body.scale(1.5), Mat::Of(Tex::Concrete));
+                    self.put(a, y - h * 0.5 - 0.08, o + 0.12, Vec3::new(w + 0.3, 0.16, 0.3), stone(1.7), Mat::Of(Tex::Concrete));
+                    self.put(a, y + h * 0.5 + 0.1, o + 0.08, Vec3::new(w + 0.2, 0.2, 0.18), stone(1.5), Mat::Of(Tex::Concrete));
                 }
             }
-            if near && kind == 1 {
-                // Balconies.
-                self.put(0.0, y - h * 0.5 - 0.2, o + 0.5, Vec3::new(width * 0.92, 0.14, 1.0), body.scale(1.5), Mat::Of(Tex::Concrete));
-                self.put(0.0, y - h * 0.5 + 0.75, o + 0.98, Vec3::new(width * 0.92, 0.07, 0.07), Color::rgb(0.55, 0.55, 0.62), Mat::Of(Tex::Metal));
-                if close {
-                    for k in 0..(width * 0.92 / 1.1) as i32 {
-                        self.put(-width * 0.46 + 0.1 + k as f32 * 1.1, y - h * 0.5 + 0.3, o + 0.98, Vec3::new(0.05, 0.95, 0.05), Color::rgb(0.45, 0.45, 0.52), Mat::Of(Tex::Metal));
-                    }
-                }
+            let slab = y - h * 0.5 - 0.2;
+            if near && kind == 1 && !sign.is_some_and(|s| o == 0.0 && s.covers(slab, slab + 0.8)) {
+                // Balconies with solid fronts. None behind the sign: they would cut through it.
+                let paint = |k: f32| body.lerp(body.scale(k), bold);
+                self.put(0.0, slab, o + 0.5, Vec3::new(width * 0.92, 0.16, 1.0), paint(1.5), Mat::Of(Tex::Concrete));
+                self.put(0.0, slab + 0.38, o + 0.95, Vec3::new(width * 0.92, 0.76, 0.1), paint(1.25), Mat::Of(Tex::Concrete));
             } else if near && kind >= 2 && r % 4 == 3 {
-                self.put(0.0, y + floor * 0.5, o + 0.08, Vec3::new(width, 0.22, 0.2), Color::rgb(0.5, 0.53, 0.6), Mat::Of(Tex::Metal));
+                self.put(0.0, y + floor * 0.5, o + 0.08, Vec3::new(width, 0.22, 0.2), steel(Color::rgb(0.5, 0.53, 0.6)), Mat::Of(Tex::Metal));
             }
         }
         if near && kind >= 2 {
             for c in 0..=cols / 2 {
-                self.put((c as f32 * 2.0 - cols as f32 * 0.5) * pitch, (y0 + y1) * 0.5, o + 0.14, Vec3::new(0.12, y1 - y0, 0.26), Color::rgb(0.42, 0.45, 0.53), Mat::Of(Tex::Metal));
+                self.put((c as f32 * 2.0 - cols as f32 * 0.5) * pitch, (y0 + y1) * 0.5, o + 0.14, Vec3::new(0.12, y1 - y0, 0.26), steel(Color::rgb(0.42, 0.45, 0.53)), Mat::Of(Tex::Metal));
             }
         }
     }
@@ -253,19 +294,16 @@ impl Facade {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn signs(&self, b: &Building, door: Option<Theme>, width: f32, step: f32, na: Color, nb: Color, t: f32) {
+    fn signs(&self, b: &Building, sign: Option<Sign>, width: f32, step: f32, na: Color, nb: Color, t: f32) {
         let dark = Color::rgb(0.05, 0.03, 0.09);
-        if door.is_some() || (width > 13.0 && self.dice(2.0) < 0.62) {
-            let text = door.map_or(WORDS[(self.dice(3.0) * WORDS.len() as f32) as usize % WORDS.len()], word);
-            let tall = ((width * 0.74) / wide(text)).min(2.7);
-            let (w, h) = (wide(text) * tall + 1.8, tall + 1.7);
-            let y = (step * 0.5).clamp(9.3 + h * 0.5, 15.0).min(step - h * 0.5 - 0.5);
+        if let Some(Sign { text: Some((text, tall)), y, h }) = sign {
+            let w = wide(text) * tall + 1.8;
             self.put(0.0, y, 0.45, Vec3::new(w + 0.5, h + 0.5, 0.6), soft(na, 0.85), Mat::Glow);
             self.put(0.0, y, 0.8, Vec3::new(w, h, 0.25), dark, Mat::Lit);
             draw_letters(text, self.at(0.0, y, 1.0), -self.n, tall, nb.lerp(WHITE, 0.15));
             self.bulbs(0.0, y, 1.0, w - 0.5, h - 0.5, YELLOW, t);
-        } else if step > 20.0 && width > 13.0 {
-            self.screen(width * 0.7, (step * 0.55).min(17.0), na, nb, t);
+        } else if let Some(s) = sign {
+            self.screen(width * 0.7, s.y, na, nb, t);
         }
         // A blade sign over the sidewalk, read from down the road.
         if (b.style >> 20) & 1 == 1 && step > 15.0 {
@@ -287,7 +325,7 @@ impl Facade {
 
     /// A big video wall, with a slow show on it.
     fn screen(&self, w: f32, y: f32, na: Color, nb: Color, t: f32) {
-        let h = 8.0;
+        let h = SCREEN_H;
         self.put(0.0, y, 0.3, Vec3::new(w + 0.6, h + 0.6, 0.5), Color::rgb(0.06, 0.06, 0.08), Mat::Of(Tex::Metal));
         let (nx, ny) = if self.far < 90.0 { (22, 12) } else { (11, 6) };
         let (dx, dy) = (w / nx as f32, h / ny as f32);

@@ -399,6 +399,27 @@ impl Gfx {
         }
     }
 
+    /// A beam that always faces you, clear at its sides and fading out as it rises. It
+    /// never gets thinner than a few pixels, so it can't break up into a flickering line.
+    pub fn beacon(&mut self, foot: Vec3, tall: f32, color: Color, strength: f32) {
+        let to = foot - self.cam;
+        let far = (to.x * to.x + to.z * to.z).sqrt().max(0.1);
+        let half = (far * 0.008).max(0.45);
+        let side = Vec3::new(-to.z / far, 0.0, to.x / far) * half;
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        let b = &mut self.batches[self.layer * SLOTS + SOFT];
+        let base = b.v.len() as u32;
+        for (h, a) in [(0.0, 1.0), (0.35, 0.65), (1.0, 0.0)] {
+            for (s, k) in [(-1.0, 0.0), (0.0, a), (1.0, 0.0)] {
+                b.v.push(Self::vert(foot + up * (tall * h) + side * s, [0.0; 2], up, KIND_LIT, Color::rgba(color.r, color.g, color.b, k * strength)));
+            }
+        }
+        for q in [0, 1, 3, 4] {
+            let q = base + q;
+            b.i.extend([q, q + 1, q + 4, q, q + 4, q + 3]);
+        }
+    }
+
     fn uniforms<const N: usize>(&self, view: Mat4, size: (u32, u32), tex: Option<Tex>) -> WorldUniforms<N> {
         let mut u = WorldUniforms {
             mvp: view,

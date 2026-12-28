@@ -154,7 +154,7 @@ pub fn draw(game: &Game, quick: bool) {
         if (sk.x - cam.pos.x).abs() < 220.0 {
             let c = Vec3::from_xz(*sk, 0.55 + 0.1 * (t * 3.0 + sk.x).sin());
             draw_sack(c, 0.55, &Mat3::from_yaw(t * 1.5));
-            p::draw_aabb(Vec3::from_xz(*sk, 3.4), Vec3::new(0.12, 4.0, 0.12), YELLOW.scale(0.5 + 0.4 * pulse(t, 4.0, sk.x)), Mat::Glow);
+            p::draw_beacon(Vec3::from_xz(*sk, 1.2), 5.5, YELLOW, 0.5 + 0.3 * pulse(t, 4.0, sk.x));
         }
     }
     if game.drone.active {
@@ -319,7 +319,7 @@ fn draw_doors(g: &Game, cam: Vec3, t: f32) {
         p::draw_box(at + n * 1.8, Vec3::new(4.6, 0.04, 3.0), &m, col.scale(0.6), Mat::Glow);
         p::add_light(at + n * 2.0 + Y * 3.0, 11.0, col.scale(0.9));
         let k = 0.55 + 0.35 * pulse(t, 2.0, i as f32);
-        p::draw_aabb(at + Y * 34.0, Vec3::new(0.5, 56.0, 0.5), col.scale(k), Mat::Glow);
+        p::draw_beacon(at + Y * 5.5, 50.0, col, 0.4 + 0.5 * k);
     }
 }
 
@@ -1183,7 +1183,7 @@ fn draw_finish_arch(cam_x: f32, t: f32) {
         p::draw_aabb(Vec3::new(fx, 8.0, s * 14.5), Vec3::new(2.2, 16.0, 2.2), Color::rgb(0.9, 0.9, 0.95), Mat::Of(Tex::Marble));
         p::draw_aabb(Vec3::new(fx - 1.2, 8.0, s * 14.5), Vec3::new(0.4, 16.0, 0.8), neon(if s > 0.0 { 0 } else { 1 }), Mat::Glow);
         let beam_c = neon(if s > 0.0 { 1 } else { 0 }).scale(0.55 + 0.35 * pulse(t, 3.0, s));
-        p::draw_aabb(Vec3::new(fx, 38.0, s * 14.5), Vec3::new(0.7, 44.0, 0.7), beam_c, Mat::Glow);
+        p::draw_beacon(Vec3::new(fx, 16.0, s * 14.5), 50.0, beam_c, 0.8);
     }
     for k in 0..14 {
         let z = -14.7 + 1.05 + k as f32 * 2.1;
@@ -1281,7 +1281,7 @@ fn draw_car(c: &Car, driven: bool, t: f32) {
 /// Beacon so you can spot a car across the lot.
 fn draw_car_beacon(c: &Car, t: f32) {
     let k = 0.55 + 0.45 * pulse(t, 4.0, 0.0);
-    p::draw_aabb(Vec3::from_xz(c.pos, c.y + 7.0), Vec3::new(0.5, 10.0, 0.5), Color::rgb(0.3, 1.0, 0.4).scale(k), Mat::Glow);
+    p::draw_beacon(Vec3::from_xz(c.pos, c.y + 1.5), 13.0, Color::rgb(0.3, 1.0, 0.4), 0.4 + 0.5 * k);
 }
 
 /// Red and blue, taking turns.
@@ -1468,7 +1468,7 @@ fn draw_ufo(u: &Ufo, t: f32, parked: bool) {
             put(Vec3::new(a.cos() * 1.6, -1.1, a.sin() * 1.6), Vec3::new(0.45, 0.07, 0.45), dark, Mat::Of(Tex::Paint));
         }
         let k = 0.55 + 0.45 * pulse(t, 4.0, 1.0);
-        p::draw_aabb(Vec3::from_xz(u.pos, 7.0), Vec3::new(0.5, 12.0, 0.5), Color::rgb(0.9, 0.3, 1.0).scale(k), Mat::Glow);
+        p::draw_beacon(Vec3::from_xz(u.pos, 1.5), 15.0, Color::rgb(0.9, 0.3, 1.0), 0.4 + 0.5 * k);
         p::draw_aabb(Vec3::from_xz(u.pos, 0.04), Vec3::new(6.0, 0.05, 6.0), Color::rgb(0.9, 0.3, 1.0).scale(0.3 + 0.3 * k), Mat::Glow);
     }
     // Warning flash while the avoidance AI is steering a wild saucer away.
@@ -1612,7 +1612,7 @@ fn draw_ally(a: &Ally, t: f32) {
     limb(Vec3::new(0.05, 1.32 + bob, -0.4), 0.7, Vec3::new(0.22, 0.7, 0.22), left, a.suit.lerp(WHITE, 0.2));
     if waiting {
         let k = 0.5 + 0.5 * pulse(t, 3.0, a.phase);
-        p::draw_aabb(origin + Vec3::new(0.0, 6.0, 0.0), Vec3::new(0.35, 10.0, 0.35), YELLOW.scale(k), Mat::Glow);
+        p::draw_beacon(origin + Y * 2.2, 11.0, YELLOW, 0.4 + 0.5 * k);
     }
 }
 
@@ -1940,16 +1940,13 @@ fn draw_hud(g: &Game) {
             shadow_text_c(&format!("AIR  {:.1}s", g.cars[ci].air_time), cx, sz.y * 0.22, 40.0 * s, neon(4));
         }
     }
-    // Speed streaks at the screen edges while the turbo burns.
+    // The turbo warms the edges of the picture, steadily: no flickering streaks.
     if turbo_on {
-        let step = (g.anim_time * 30.0).floor();
-        for i in 0..26 {
-            let seed = i as f32 * 1.37 + step * 0.73;
-            let edge = hash01(seed) * sz.x * 0.2;
-            let x = if i % 2 == 0 { edge } else { sz.x - edge };
-            let y = hash01(seed * 2.3) * sz.y;
-            let len = (50.0 + hash01(seed * 3.1) * 130.0) * s;
-            p::draw_rect(x, y, 2.5 * s, len, Color::rgba(0.85, 0.95, 1.0, 0.35));
+        let (bands, w) = (10, sz.x * 0.012);
+        for i in 0..bands {
+            let c = Color::rgba(1.0, 0.55, 0.15, 0.16 * (1.0 - i as f32 / bands as f32));
+            p::draw_rect(i as f32 * w, 0.0, w, sz.y, c);
+            p::draw_rect(sz.x - (i + 1) as f32 * w, 0.0, w, sz.y, c);
         }
     }
     // Flash when the lasers fire.

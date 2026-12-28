@@ -406,6 +406,12 @@ pub fn draw_fan(centre: Vec3, rim: &[Vec3], inner: Color, outer: Color) {
     with_gfx(|g| g.fan(centre, rim, inner, outer));
 }
 
+/// A soft beam of light standing on `foot`, so you can find things from afar.
+/// `strength` runs from 0 to 1.
+pub fn draw_beacon(foot: Vec3, tall: f32, color: Color, strength: f32) {
+    with_gfx(|g| g.beacon(foot, tall, color, strength));
+}
+
 /// A see-through disc spanned by the half-axes `a` and `b`.
 pub fn draw_disc(centre: Vec3, a: Vec3, b: Vec3, inner: Color, outer: Color) {
     const N: usize = 24;

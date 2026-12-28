@@ -9,7 +9,8 @@ soundtrack. You are a clown on a skateboard. Break into the glowing buildings al
 Las-Vegas-style Strip, beat whatever is going on inside and stuff your bag with loot, then
 jump in a car and race it to the finish arch. Every robbery brings more cops, a heavy bag
 slows you down, and if you get caught (or eaten: there are zombies too) you drop the lot.
-Bank the money and spend it on upgrades between runs.
+Bank the money and spend it on upgrades between runs. An offline [anti-cheat](#anti-cheat) can
+prove your best score by playing the run again.
 
 Everything is built from boxes and rounded blobs. The textures (wet asphalt, brick,
 glass, carpet, marble...) are painted in code and the music is synthesised at startup:
@@ -98,7 +99,8 @@ Linux only. Unpack and run `clownpunk`:
 
 | System | Download |
 |--------|----------|
-| Linux (64-bit) | [clownpunk-0.12.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.12.0-linux-x64.zip) (0.12.0, newest: recorded runs, verified scores and `--verify`) |
+| Linux (64-bit) | [clownpunk-0.12.1-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.12.1-linux-x64.zip) (0.12.1, newest: no more stray lines on signs and in the sky) |
+| Linux (64-bit) | [clownpunk-0.12.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.12.0-linux-x64.zip) (0.12.0, recorded runs, verified scores and `--verify`) |
 | Linux (64-bit) | [clownpunk-0.11.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.11.0-linux-x64.zip) (0.11.0, new graphics, people, the big wheel, the Sphere) |
 | Linux (64-bit) | [clownpunk-0.9.0-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.9.0-linux-x64.zip) (0.9.0, difficulty, street life, police cars, gadgets) |
 | Linux (64-bit) | [clownpunk-0.8.1-linux-x64.zip](https://github.com/noisyloop/ClownPunk/raw/main/download/clownpunk-0.8.1-linux-x64.zip) (0.8.1, drone gun and money sacks) |
@@ -362,6 +364,32 @@ finished a run since the last gift.
     building pays out once (its door turns green). Press **E** at the green **EXIT** door to go
     back out. Your crew comes with you.
 
+### Collision-avoidance AI
+
+Every saucer predicts its neighbours' closest approach over the next 3.5 seconds from
+their relative position and velocity. If the gap would shrink inside a safety bubble,
+it accelerates away from the predicted meeting point (sideways first, so head-on
+saucers slide past each other), harder the closer and sooner the danger. A hard
+push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
+`src/ufo.rs`.
+
+## Anti-cheat
+
+ClownPunk is offline and open source, so you control the computer it runs on. There are no hidden
+keys, no drivers, and it never looks at your other programs. Nobody gets banned and no save is ever
+deleted. Instead, a best score can come with **proof** that anyone can check: a replay.
+
+| Cheat | What happens |
+|---|---|
+| Editing the score, in memory or in the save | It never gets the "(verified)" label |
+| Changing health, cooldowns or the rules | The replay plays out differently: `MISMATCH` |
+| Editing a replay | Caught, down to a single input |
+| Impossible numbers in the save | Cut to what the game can reach |
+| Moving the clock for daily gifts | Each gift also needs a finished run. Offline, this can't be stopped completely |
+| Bots, slow motion, a maxed-out start | **Not caught.** `--verify` does show the starting loadout |
+
+The full list, with the reasons, is in [THREATS.md](THREATS.md).
+
 ### Verified scores
 
 The game records what you press in every tick, 60 times a second. When you beat your best
@@ -382,16 +410,19 @@ clownpunk --verify save.best.v1.replay
 | `UNSUPPORTED VERSION` | 2 | Recorded with other rules |
 | `INVALID FILE` | 3 | Damaged, cut off or not a replay |
 
-[THREATS.md](THREATS.md) lists what this stops and what it can't. Try it on `tests/sample.replay`.
+Try it on `tests/sample.replay`.
 
-### Collision-avoidance AI
+### How it works
 
-Every saucer predicts its neighbours' closest approach over the next 3.5 seconds from
-their relative position and velocity. If the gap would shrink inside a safety bubble,
-it accelerates away from the predicted meeting point (sideways first, so head-on
-saucers slide past each other), harder the closer and sooner the danger. A hard
-push-apart backstop prevents hulls from ever overlapping. See `avoidance` in
-`src/ufo.rs`.
+1. **One seed, one run.** Each run gets a fresh seed before its world is built. All random numbers
+   come from it, the maths gives the same result on every computer, and time moves in fixed
+   steps of 1/60 second.
+2. **Record the inputs, not the results.** A replay holds the seed, the starting loadout and what you
+   pressed in each step: about 15 KB per minute.
+3. **Play it again.** The checker works out the score itself, and a fingerprint of the
+   whole run. Both must match the file.
+4. **Trust nothing in the file.** Replays may come from strangers, so size, length and every value are
+   checked first. Random-damage tests and two fuzz targets try to break this.
 
 ## Code map (read in this order)
 
@@ -457,7 +488,7 @@ Re-implement the public functions of `platform.rs` and nothing else changes:
   `set_mouse_captured`
 * 3D: `begin_3d` (first-person camera), `begin_hands`, `begin_ui`, `world_to_screen`,
   `draw_box` (oriented box, see `Mat`), `draw_aabb`, `draw_blob`, `draw_ball`,
-  `draw_panel` (flat rectangle), `draw_fan`, `draw_disc`, `draw_shadow`, `add_light`
+  `draw_panel` (flat rectangle), `draw_fan`, `draw_beacon`, `draw_disc`, `draw_shadow`, `add_light`
 * 2D: `draw_rect`, `draw_circle`, `draw_ring`, `draw_text`, `text_width`
 * misc: `save_screenshot`, `env`
 

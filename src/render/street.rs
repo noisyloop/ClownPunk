@@ -145,7 +145,7 @@ fn draw_stand(s: &Stand, lit: bool, t: f32) {
         for z in [-1.4f32, 0.0, 1.4] {
             draw_pie(base + m.mul_vec(Vec3::new(0.2, 1.3, z)), 0.35);
         }
-        p::draw_aabb(base + Vec3::new(0.0, 9.0, 0.0), Vec3::new(0.25, 11.0, 0.25), neon(0).scale(0.5 + 0.4 * pulse(t, 3.0, s.pos.x)), Mat::Glow);
+        p::draw_beacon(base + Y * 3.5, 12.0, neon(0), 0.6 + 0.4 * pulse(t, 3.0, s.pos.x));
     }
 }
 
@@ -182,7 +182,7 @@ fn draw_truck(tr: &Truck, t: f32) {
         p::draw_blob(base + m.mul_vec(Vec3::new(x, 0.5, z)), Vec3::new(0.52, 0.52, 0.2), &w, Color::rgb(0.05, 0.05, 0.07), Mat::Lit);
         p::draw_box(base + m.mul_vec(Vec3::new(x, 0.5, z * 1.14)), Vec3::new(0.5, 0.12, 0.05), &w, Color::rgb(0.6, 0.6, 0.6), Mat::Lit);
     }
-    p::draw_aabb(base + Vec3::new(0.0, 9.0, 0.0), Vec3::new(0.3, 11.0, 0.3), GOLD.scale(0.5 + 0.4 * pulse(t, 5.0, 0.0)), Mat::Glow);
+    p::draw_beacon(base + Y * 3.5, 12.0, GOLD, 0.6 + 0.4 * pulse(t, 5.0, 0.0));
 }
 
 fn draw_chief(c: &Chief, t: f32) {
