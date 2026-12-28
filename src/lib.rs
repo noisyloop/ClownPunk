@@ -42,7 +42,7 @@ mod ufo;
 mod world;
 mod zombies;
 
-use state::Game;
+use state::{smooth::Smooth, Game};
 
 const TICK: f32 = 1.0 / 60.0;
 
@@ -58,6 +58,9 @@ async fn app() {
     let mut proof = save::replay_path().filter(|_| smoke.is_none()).map(proof::Proof::new);
     let mut accumulator = 0.0f32;
     let mut input = platform::Input::default();
+
+    let mut smooth = Smooth::default();
+    let (mut show_rate, mut rate) = (false, 60.0f32);
 
     loop {
         // Mouse lock follows the game mode (locked while playing).
@@ -101,8 +104,14 @@ async fn app() {
             }
         }
 
-        accumulator += platform::frame_time();
+        let took = platform::frame_time();
+        accumulator += took;
+        rate += (1.0 / took.max(0.001) - rate) * 0.05;
+        show_rate ^= platform::rate_key();
         while accumulator >= TICK {
+            if accumulator < TICK * 2.0 {
+                smooth.remember(&mut game); // the last tick before this picture
+            }
             game.update(&input, TICK);
             input.consume_events(); // one-shot events are seen by exactly one tick
             accumulator -= TICK;
@@ -125,7 +134,12 @@ async fn app() {
         }
         // The smoke test only needs the full graphics for frames it photographs.
         let quick = smoke.as_ref().is_some_and(|sm| !sm.wants_picture());
+        smooth.blend(&mut game, accumulator / TICK);
         render::draw(&game, quick);
+        smooth.restore(&mut game);
+        if show_rate {
+            render::draw_rate(rate);
+        }
         if let Some(sm) = &mut smoke {
             sm.capture(); // screenshots must be taken before the buffer swap
         }

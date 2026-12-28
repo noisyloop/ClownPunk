@@ -388,6 +388,43 @@ impl Gfx {
         }
     }
 
+    pub fn tube(&mut self, ends: [Vec3; 2], radii: [f32; 2], color: Color, tex: Tex, kind: f32) {
+        const SEGS: u32 = 18;
+        let along = ends[1] - ends[0];
+        let len = along.len();
+        if len < 1e-6 || !self.in_sight((ends[0] + ends[1]) * 0.5, len * 0.5 + radii[0].max(radii[1])) {
+            return;
+        }
+        let x = along * (1.0 / len);
+        let y = x.cross(if x.y.abs() < 0.9 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) }).norm();
+        let z = x.cross(y);
+        let lean = (radii[0] - radii[1]) / len;
+        let around = |k: u32| {
+            let a = std::f32::consts::TAU * k as f32 / SEGS as f32;
+            y * a.cos() + z * a.sin()
+        };
+        let b = &mut self.batches[self.layer * SLOTS + tex as usize];
+        let base = b.v.len() as u32;
+        for k in 0..=SEGS {
+            let out = around(k);
+            let n = (out + x * lean).norm();
+            for e in 0..2 {
+                b.v.push(Self::vert(ends[e] + out * radii[e], [k as f32 / SEGS as f32, e as f32 * len], n, kind, color));
+            }
+            if k < SEGS {
+                let q = base + k * 2;
+                b.i.extend([q, q + 1, q + 2, q + 2, q + 1, q + 3]);
+            }
+        }
+        // Flat ends.
+        for (e, n) in [(0, -x), (1, x)] {
+            let mid = b.v.len() as u32;
+            b.v.push(Self::vert(ends[e], [0.0; 2], n, kind, color));
+            b.v.extend((0..=SEGS).map(|k| Self::vert(ends[e] + around(k) * radii[e], [0.0; 2], n, kind, color)));
+            b.i.extend((1..=SEGS).flat_map(|k| [mid, mid + k, mid + k + 1]));
+        }
+    }
+
     pub fn fan(&mut self, centre: Vec3, rim: &[Vec3], inner: Color, outer: Color) {
         let b = &mut self.batches[self.layer * SLOTS + SOFT];
         let base = b.v.len() as u32;

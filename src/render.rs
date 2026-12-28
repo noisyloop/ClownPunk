@@ -6,6 +6,7 @@
 //!      then the first-person "viewmodel" (hands/board/dashboard)
 //!   2. 2D pass  : HUD, floating labels, and the menu/overlay screens
 mod buildings;
+mod hands;
 mod dress;
 mod letters;
 mod people;
@@ -179,7 +180,7 @@ pub fn draw(game: &Game, quick: bool) {
             draw_viewmodel_ufo(game, &cam);
         } else {
             match game.drive {
-                None => draw_viewmodel_foot(game, &cam),
+                None => hands::draw_viewmodel_foot(game, &cam),
                 Some(ci) => draw_viewmodel_car(game, &game.cars[ci], &cam),
             }
         }
@@ -1654,63 +1655,6 @@ fn view_basis(cam: &CamView) -> Mat3 {
     Mat3 { x: fwd, y: up, z: right }
 }
 
-/// First person on the board: board + clown shoes at the bottom, left hand
-/// balancing, right hand holding the wobbly toy pistol.
-fn draw_viewmodel_foot(game: &Game, cam: &CamView) {
-    let pl = &game.player;
-    let b = view_basis(cam);
-    let place = |r: f32, u: f32, f: f32| cam.pos + b.z * r + b.y * u + b.x * f;
-    let skate_bob = (pl.bob * 2.0).sin() * 0.006 * (pl.speed() / 10.0).min(1.0);
-
-    // Board: nose-up a little so we see its top. Blue deck, black grip tape,
-    // red nose, yellow tail, yellow wheels.
-    let bm = b.mul(&Mat3::rot_z(0.10));
-    let bc = place(0.0, -0.66 + skate_bob, 1.25);
-    let on_board = |l: Vec3| bc + bm.mul_vec(l);
-    p::draw_box(bc, Vec3::new(1.0, 0.045, 0.32), &bm, BLUE, Mat::Lit);
-    p::draw_box(on_board(Vec3::new(0.0, 0.004, 0.0)), Vec3::new(0.74, 0.05, 0.26), &bm, Color::rgb(0.12, 0.12, 0.16), Mat::Lit);
-    p::draw_box(on_board(Vec3::new(0.44, 0.003, 0.0)), Vec3::new(0.12, 0.049, 0.32), &bm, RED, Mat::Lit);
-    p::draw_box(on_board(Vec3::new(-0.44, 0.003, 0.0)), Vec3::new(0.12, 0.049, 0.32), &bm, YELLOW, Mat::Lit);
-    for (x, z) in [(0.3, 0.18), (0.3, -0.18), (-0.3, 0.18), (-0.3, -0.18)] {
-        p::draw_blob(on_board(Vec3::new(x, -0.06, z)), Vec3::new(0.06, 0.055, 0.04), &bm, YELLOW, Mat::Lit);
-    }
-    // Giant clown shoes planted across the board.
-    for (x, z) in [(0.17, 0.0), (-0.17, 0.0)] {
-        p::draw_blob(on_board(Vec3::new(x, 0.08, z)), Vec3::new(0.09, 0.065, 0.18), &bm, RED, Mat::Lit);
-        p::draw_blob(on_board(Vec3::new(x, 0.08, z + 0.17)), Vec3::new(0.07, 0.06, 0.05), &bm, YELLOW, Mat::Lit);
-    }
-
-    // Left hand: sleeve, cuff, white glove.
-    let (sleeve, cuff) = game.outfit().unwrap_or((BLUE, RED));
-    let lh = |l: Vec3| place(-0.30, -0.30 + skate_bob, 0.55) + b.mul_vec(l);
-    p::draw_box(lh(Vec3::new(-0.22, -0.05, -0.04)), Vec3::new(0.3, 0.11, 0.11), &b, sleeve, Mat::Lit);
-    p::draw_box(lh(Vec3::new(-0.07, -0.03, -0.02)), Vec3::new(0.04, 0.14, 0.14), &b, cuff, Mat::Lit);
-    p::draw_blob(lh(Vec3::ZERO), Vec3::new(0.075, 0.075, 0.075), &b, WHITE, Mat::Lit);
-    // Your loot, in the other hand: the fuller the bag, the bigger the sack.
-    if game.bag.cash > 0 {
-        let r = 0.045 + 0.035 * (game.bag.kg / game.bag.cap).clamp(0.0, 1.0);
-        draw_sack(lh(Vec3::new(0.06, 0.05 - r * 0.2 + r, 0.0)), r, &b);
-    }
-
-    // Right hand + pistol. The gun rotates by the same wobble that perturbs the bullets.
-    let (wy, wp) = pl.wobble();
-    let kick = pl.recoil;
-    let gm = b.mul(&Mat3::rot_y(-wy)).mul(&Mat3::rot_z(wp + kick * 0.5));
-    let gc = place(0.24, -0.24 + skate_bob + kick * 0.03, 0.62 - kick * 0.1);
-    let g = |l: Vec3, s: Vec3, c: Color, mat: Mat| p::draw_box(gc + gm.mul_vec(l), s, &gm, c, mat);
-    p::draw_blob(gc + gm.mul_vec(Vec3::new(-0.03, -0.06, 0.0)), Vec3::new(0.075, 0.075, 0.075), &gm, WHITE, Mat::Lit);
-    g(Vec3::new(-0.2, -0.07, 0.0), Vec3::new(0.28, 0.10, 0.10), sleeve, Mat::Lit);
-    g(Vec3::new(-0.06, -0.06, 0.0), Vec3::new(0.04, 0.14, 0.14), cuff, Mat::Lit);
-    g(Vec3::new(0.09, 0.03, 0.0), Vec3::new(0.2, 0.08, 0.07), RED, Mat::Lit);
-    g(Vec3::new(0.26, 0.04, 0.0), Vec3::new(0.17, 0.05, 0.05), YELLOW, Mat::Lit);
-    g(Vec3::new(0.0, -0.04, 0.0), Vec3::new(0.06, 0.11, 0.06), BLUE, Mat::Lit);
-    g(Vec3::new(0.36, 0.04, 0.0), Vec3::new(0.035, 0.06, 0.06), Color::rgb(1.0, 0.5, 0.1), Mat::Glow);
-    if pl.muzzle > 0.0 {
-        g(Vec3::new(0.46, 0.04, 0.0), Vec3::new(0.2, 0.2, 0.03), Color::rgb(1.0, 0.95, 0.4), Mat::Glow);
-        g(Vec3::new(0.46, 0.04, 0.0), Vec3::new(0.2, 0.03, 0.2), Color::rgb(1.0, 0.7, 0.2), Mat::Glow);
-    }
-}
-
 /// Inside the car: dash, a clown-coloured steering wheel that turns with
 /// A/D, gloved hands on it, A-pillars, and a glowing speed bar.
 /// Everything is positioned in the CAR's frame (not the camera's) so it stays
@@ -1760,6 +1704,12 @@ fn draw_viewmodel_car(game: &Game, c: &Car, _cam: &CamView) {
 
 fn ui_scale() -> f32 {
     (p::screen_size().y / 720.0).max(0.6)
+}
+
+/// How many pictures a second, in the bottom corner (F3).
+pub fn draw_rate(rate: f32) {
+    let s = ui_scale();
+    shadow_text(&format!("{rate:.0} FPS"), 14.0 * s, p::screen_size().y - 12.0 * s, 20.0 * s, LIME);
 }
 
 fn shadow_text(text: &str, x: f32, y: f32, size: f32, col: Color) {
